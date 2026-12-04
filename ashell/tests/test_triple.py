@@ -1,6 +1,5 @@
 """Local recovery reuse, cellular discovery and embedded-app identity handoff."""
 
-import ctypes as C
 import hashlib
 import importlib.util
 import json
@@ -20,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import helpers
 from siboot import app, catalog, companion, crypto, state, triple, update
 from siboot.device import session
-from siboot.pairing import local_service
 from test_siboot import Afc, record
 
 SPEC = importlib.util.spec_from_file_location("triple_entry", Path(helpers.ROOT) / "triple-entry.py")
@@ -174,51 +172,6 @@ class Handoff(unittest.TestCase):
             self.assertNotIn(support + "combined_pairing_file.plist", files)
             self.assertTrue(plistlib.loads(files[companion.STORE_PREFS])["LCCombinedBootstrapPending"])
             self.assertFalse(any(".pending-" in name for name in files))
-
-
-class NativeAPI:
-    def __init__(self, failure=0):
-        self.failure, self.closed, self.scopes = failure, [], []
-
-    def DNSServiceCreateConnection(self, ref):
-        C.cast(ref, C.POINTER(C.c_void_p))[0] = C.c_void_p(10)
-        return 0
-
-    def DNSServiceRegisterRecord(self, ref, record, flags, scope, name, kind, cls, size, data, ttl, callback, context):
-        self.scopes.append(scope)
-        callback(ref, None, 0, 0, context)
-        return 0
-
-    def DNSServiceRegister(self, ref, flags, scope, name, kind, domain, host, port, size, txt, callback, context):
-        self.scopes.append(scope)
-        if self.failure:
-            return self.failure
-        C.cast(ref, C.POINTER(C.c_void_p))[0] = C.c_void_p(11)
-        callback(None, 0, 0, name, kind, domain, context)
-        return 0
-
-    def DNSServiceRefDeallocate(self, ref):
-        self.closed.append(ref.value)
-
-
-class LocalDiscovery(unittest.TestCase):
-    def test_registers_local_only_and_releases_every_reference(self):
-        api = NativeAPI()
-        service = local_service.LocalService("id", "test.local.", 55000, [("name", "siboot")], api=api)
-        service.open()
-        self.assertEqual(api.scopes, [local_service.LOCAL_ONLY, local_service.LOCAL_ONLY])
-        self.assertEqual(service.sent, 1)
-        service.close()
-        service.close()
-        self.assertEqual(api.closed, [11, 10])
-
-    def test_permission_refusal_is_reported_and_does_not_wait_forever(self):
-        api = NativeAPI(-65555)
-        service = local_service.LocalService("id", "test.local.", 55000, [], api=api)
-        with self.assertRaisesRegex(OSError, "发布权限"):
-            service.open()
-        self.assertEqual(service.sent, 0)
-        self.assertEqual(api.closed, [10])
 
 
 if __name__ == "__main__":

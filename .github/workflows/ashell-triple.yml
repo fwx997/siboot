@@ -26,8 +26,6 @@ jobs:
           cargo build --release --manifest-path ashell/tests/peers/oracle/Cargo.toml
           cargo build --release --manifest-path ashell/tests/peers/smolpeer/Cargo.toml
           cargo build --manifest-path rootshell/Cargo.toml
-      - name: Verify native local service registration
-        run: python -I ashell/tests/native_local_service.py
       - name: Run signing, device, pairing and recovery regressions
         env:
           PYTHONDONTWRITEBYTECODE: '1'

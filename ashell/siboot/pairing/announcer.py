@@ -30,7 +30,7 @@ import socket
 import threading
 import time
 
-from . import host, identity, local_service, mdns, netinfo, ways
+from . import host, identity, mdns, netinfo, ways
 
 FAST_FOR = 30.0
 SERVICE = identity.SERVICE_TYPE + ".local"
@@ -105,7 +105,9 @@ class Announcer:
         info = self.info or netinfo.discover()
         net = ways.Net(info)
         if not net.ip:
-            return self._start_local()
+            self.error = "首次配对请连接 Wi-Fi 或另一台手机的热点；配对后可使用蜂窝安装和恢复。"
+            self._set("failed", self.error)
+            return False
         for wid in self.way_ids:
             w = ways.Way(net, wid)
             try:
@@ -127,33 +129,6 @@ class Announcer:
         self.started = time.time()
         self.log("announcing “%s” on port %d through %s; A %s, TTL %d s" % (
             self.name, port, ", ".join(w.id for w in self.ways), net.ip, self.ttl))
-        self._set("announcing")
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
-        threading.Thread(target=self._watch, daemon=True).start()
-        return True
-
-    def _start_local(self):
-        """No Wi-Fi: publish only to this iPhone's native DNS-SD clients."""
-        self.identity = identity.HostIdentity.generate()
-        self.listener = listen()
-        port = self.listener.getsockname()[1]
-        label = "siboot-%s.local." % self.identity.identifier.lower().replace("-", "")[:12]
-        fields = self.identity.txt(self.name)
-        publisher = local_service.LocalService(self.identity.identifier, label, port, fields)
-        try:
-            publisher.open()
-        except OSError as error:
-            self.listener.close()
-            self.listener = None
-            self.error = str(error)
-            self.log(self.error)
-            self._set("failed", self.error)
-            return False
-        self.ways.append(publisher)
-        self.ann = mdns.Announcement(SERVICE, self.identity.identifier, label, ["10.7.0.1"], port, fields)
-        self.started = time.time()
-        self.log("本机配对服务已获 DNS-SD 确认，等待系统设置连接；尚未完成配对。")
         self._set("announcing")
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()

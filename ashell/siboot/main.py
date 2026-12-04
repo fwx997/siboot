@@ -67,7 +67,8 @@ def checklist(app=None):
             "   (not there? it shows once",
             "   siboot starts pairing)",
             "2. LocalDevVPN: Connect",
-            "   Wi-Fi or cellular data",
+            "   First pairing: Wi-Fi/hotspot",
+            "   Then: Wi-Fi or cellular",
             "3. Local Network: Allow",
             "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
 
