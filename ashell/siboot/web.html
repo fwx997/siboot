@@ -341,7 +341,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
 </head>
 <body>
 <main id="view"></main>
-<nav id="tabbar" aria-label="Tabs"></nav>
+<nav id="tabbar" aria-label="标签页"></nav>
 <div id="sheet"></div>
 <div id="overlay" role="dialog" aria-modal="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -369,7 +369,7 @@ function h(tag, props, ...kids) {
     else if (k.startsWith('on')) { (el._on = el._on || {})[k.slice(2)] = v; el[k] = v; }
     else if (k === 'value') { el.value = v; el._value = v; }
     else if (k === 'checked' || k === 'disabled') el[k] = true;
-    else el.setAttribute(k, v === true ? '' : String(v));
+    else el.setAttribute(k, v === true ? '' : ['placeholder', 'aria-label', 'title'].includes(k) ? localText(String(v)) : String(v));
   }
   add(el, kids);
   return el;
@@ -383,28 +383,27 @@ function add(el, kids) {
   }
 }
 
-function localText(value) {
-  if (!S || !S.triple) return value;
-  const labels = {
-    'Install': '安装', 'My apps': '我的应用', 'Tools': '工具', 'About': '关于',
-    'Settings': '设置', 'Cancel': '取消', 'Continue': '继续', 'Done': '完成',
-    'Close': '关闭', 'Back': '返回', 'Retry': '重试', 'Try again': '重试',
-    'Reinstall': '重新安装', 'Advanced': '高级', 'Latest': '当前完整包',
-    'Install 三合一': '安装三合一', 'Not paired yet': '尚未配对',
-    'Tunnel connected': '本机通道已连接', 'Tunnel off': '本机通道未连接',
-    'Connect LocalDevVPN': '连接 LocalDevVPN',
-    'Open LocalDevVPN and tap Connect.': '打开 LocalDevVPN 并点连接。',
-    'Check again': '重新检查', 'Pairing': '配对', 'Certificates': '证书',
-    'Start pairing': '开始配对', 'Pair with siboot': '与 siboot 配对',
-    'Show Picture in Picture': '显示验证码画中画', 'Waiting for Settings': '等待系统设置连接',
-    'Check for updates': '检查更新', 'Quit siboot': '退出安装器',
-    'Use SideStore’s certificate': '使用 SideStore 的证书',
-    "Use SideStore's certificate": '使用 SideStore 的证书',
-    'Sources': '来源', 'Downloads': '下载', 'Log': '日志', 'Copy': '复制',
-    'Copied': '已复制', 'Export': '导出', 'Import': '导入', 'Refresh': '续签',
-    'Sign in': '登录', 'Password': '密码', 'Verification code': '验证码',
-  };
-  return labels[value] || value;
+const LABELS = /*__ZH_CN__*/ {};
+const FORMAT = /%(?:[-+ #0]*\d*(?:\.\d+)?)[diouxXeEfFgGcrs]/g;
+const escapePattern = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const LABEL_PATTERNS = Object.entries(LABELS).filter(([key]) => /%[-+ #0-9.diouxXeEfFgGcrs]*[diouxXeEfFgGcrs]/.test(key))
+.sort(([a], [b]) => b.replace(FORMAT, '').length - a.replace(FORMAT, '').length).map(([key, target]) => {
+  const parts = key.split(FORMAT).map(escapePattern);
+  return [new RegExp('^' + parts.join('([\\s\\S]*?)') + '$'), target];
+});
+
+function localText(value, depth = 0) {
+  if (typeof value !== 'string' || depth > 3) return value;
+  if (Object.prototype.hasOwnProperty.call(LABELS, value)) return LABELS[value];
+  for (const [pattern, target] of LABEL_PATTERNS) {
+    const match = pattern.exec(value);
+    if (!match) continue;
+    let index = 1;
+    return target.replace(FORMAT, () => localText(match[index++], depth + 1));
+  }
+  if (value.includes('\n')) return value.split('\n').map(part => localText(part, depth + 1)).join('\n');
+  if (value.includes(' · ')) return value.split(' · ').map(part => localText(part, depth + 1)).join(' · ');
+  return value;
 }
 
 function nodesOf(built) {
@@ -874,7 +873,7 @@ function pipDraw() {
   }
   const top = 76;
   let y = top + (H - top - 20 - rows.reduce((sum, [, px]) => sum + px * 1.25, 0)) / 2;
-  for (const [r, px, colour, font] of rows) { c.font = font; c.fillStyle = colour; c.fillText(r, W / 2, y + px * .62); y += px * 1.25; }
+  for (const [r, px, colour, font] of rows) { c.font = font; c.fillStyle = colour; c.fillText(localText(r), W / 2, y + px * .62); y += px * 1.25; }
   c.fillStyle = (Date.now() / 500 | 0) % 2 ? '#050b18' : '#050b19'; c.fillRect(W - 1, H - 1, 1, 1);   // a new frame each time
 }
 let pipTick = 0;
@@ -964,7 +963,7 @@ let toastTimer = 0;
 function toast(text, bad) {
   if (!text) return;
   const el = document.getElementById('toast');
-  el.textContent = text;
+  el.textContent = localText(text);
   el.classList.toggle('bad', !!bad);
   el.classList.add('show');
   clearTimeout(toastTimer);

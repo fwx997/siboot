@@ -22,7 +22,7 @@ import sys
 import textwrap
 import threading
 
-from . import VERSION, ashell, held, state
+from . import VERSION, ashell, held, i18n, state
 from .log import line as log
 
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
@@ -40,7 +40,7 @@ COLUMNS = 34
 def say(text=""):
     """A line for the terminal; never fails (a closed window)."""
     try:
-        print(text, flush=True)
+        print(i18n.text(text), flush=True)
     except (OSError, ValueError):
         pass
 
@@ -50,7 +50,7 @@ def style(code, text):
 
 
 def lines(text, how=None):
-    for line in textwrap.wrap(text, COLUMNS) or [""]:
+    for line in textwrap.wrap(i18n.text(text), COLUMNS) or [""]:
         say(style(how, line) if how else line)
 
 
@@ -58,6 +58,13 @@ def lines(text, how=None):
 # README says the same in more words.
 def checklist(app=None):
     app = app or ashell.app_name()
+    if os.environ.get("SIBOOT_TRIPLE") == "1":
+        return ["开始前请确认：", "", "1. 已开启开发者模式",
+                "   设置 › 隐私与安全性", "   首次配对时才可能出现此选项",
+                "2. 已连接 LocalDevVPN", "   首次配对：Wi-Fi 或另一台手机的热点",
+                "   配对之后：Wi-Fi 或蜂窝网络", "3. 已允许本地网络权限",
+                "   在 %s 请求时点允许" % app, "4. 操作期间保持 %s 打开" % app,
+                "   配对时保留验证码画中画，", "   以便切换到系统设置后继续运行。"]
     keep = textwrap.wrap("Keep %s open while siboot works. While you pair, a Picture in Picture keeps "
                          "it running and shows the code." % app, COLUMNS - 3)
     return ["Before you start:",

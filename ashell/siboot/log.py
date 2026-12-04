@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import state
+from . import i18n, state
 
 KEEP = 400
 MAX_FILE = 2 << 20          # a log file longer than this ...
@@ -48,7 +48,7 @@ def line(text):
     """One line, written whole (two threads' lines never run into each
     other)."""
     global _file, _written
-    entry = "%s %s" % (stamp(), text)
+    entry = "%s %s" % (stamp(), i18n.text(text))
     if os.environ.get("SIBOOT_ECHO"):
         print(entry, file=sys.stderr, flush=True)
     with _lock:

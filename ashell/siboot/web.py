@@ -33,7 +33,9 @@ import binascii
 import json
 import os
 import pkgutil
+from . import i18n
 import socket
+import socketserver
 import threading
 import time
 import urllib.parse
@@ -64,6 +66,12 @@ SAVABLE = (".plist", ".p12")
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self):
+        # This page only binds loopback. HTTPServer's reverse DNS lookup can
+        # block startup on cellular or when the resolver is unavailable.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         # a-Shell's browser drops a request it no longer needs (a poll cut
@@ -199,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
         web = self.server.web
         app = web.app
         if route == "/":
-            return self._send(200, pkgutil.get_data(__package__, "web.html"), "text/html; charset=utf-8")
+            return self._send(200, i18n.page(pkgutil.get_data(__package__, "web.html")), "text/html; charset=utf-8")
         if route.startswith("/assets/"):
             name = route[len("/assets/"):].removesuffix(".png")
             if name not in ART:
@@ -218,7 +226,13 @@ class Handler(BaseHTTPRequestHandler):
             elif not app.spawn_task("certs", "Checking SideStore's certificate",
                                     lambda a: a.use_certificate(got[0], got[1])):
                 app.note_failure("certs", "Use SideStore's certificate", app_mod.BUSY)
-            return self._send(200, CERTIFICATE_PAGE % (ashell.app_name(), web.key), "text/html; charset=utf-8")
+            page = CERTIFICATE_PAGE
+            if os.environ.get("SIBOOT_TRIPLE") == "1":
+                page = page.replace("siboot has SideStore's certificate", "已收到 SideStore 的证书")
+                page = page.replace("Go back to %s: siboot asks there before it signs with it.",
+                                    "请返回 %s，安装器会先征求确认，再使用此证书签名。")
+                page = page.replace("Open siboot here", "在此打开安装器")
+            return self._send(200, page % (ashell.app_name(), web.key), "text/html; charset=utf-8")
         if route == "/api/state":
             return self._json(app.snapshot())
         if route == "/api/ping":

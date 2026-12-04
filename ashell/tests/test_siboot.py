@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 import zipfile
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -537,6 +538,15 @@ class Sources(unittest.TestCase):
 # ---------------------------------------------------------------- the page
 
 class Page(unittest.TestCase):
+    def test_loopback_page_does_not_require_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("DNS must not be used")):
+            server = web.Server(("127.0.0.1", 0), web.Handler)
+        try:
+            self.assertEqual(server.server_name, "127.0.0.1")
+            self.assertGreater(server.server_port, 0)
+        finally:
+            server.server_close()
+
     @classmethod
     def setUpClass(cls):
         with socket.socket() as s:
