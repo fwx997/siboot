@@ -53,5 +53,7 @@ def translate_lines(value):
 
 def page(data):
     catalog = MESSAGES if os.environ.get("SIBOOT_TRIPLE") == "1" else {}
+    if catalog:
+        data = data.replace(b'<html lang="en">', b'<html lang="zh-CN">')
     encoded = json.dumps(catalog, ensure_ascii=False).replace("</", "<\\/").encode("utf8")
     return data.replace(b"/*__ZH_CN__*/ {}", encoded)

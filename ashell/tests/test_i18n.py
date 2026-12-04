@@ -32,6 +32,7 @@ class ChinesePresentation(unittest.TestCase):
     def test_json_catalog_is_safe_to_embed_and_has_no_actions(self):
         with patch.dict(os.environ, {"SIBOOT_TRIPLE": "1"}):
             data = i18n.page(b"/*__ZH_CN__*/ {}")
+            self.assertEqual(i18n.page(b'<html lang="en">'), b'<html lang="zh-CN">')
         self.assertNotIn(b"</", data)
         self.assertEqual(json.loads(data)["Install"], "安装")
         self.assertNotIn("install", json.loads(data))
