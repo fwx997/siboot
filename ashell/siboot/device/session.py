@@ -228,10 +228,9 @@ class Tunnel:
         try:
             self.sock = socket.create_connection((host, port), timeout=15)
             self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self.sock.settimeout(None)
             reader, writer = tls_psk.connect(self.sock, self.control.psk)
         except (OSError, tls_psk.TlsError) as e:
-            self.control.close()
+            self.close()
             raise OpenError("tunnel port %d: %s" % (port, e))
         log("device: TLS-PSK tunnel up on port %d" % port)
         try:
@@ -247,7 +246,7 @@ class Tunnel:
                     if len(got) >= 10 + n:
                         info, rest = json.loads(got[10:10 + n]), got[10 + n:]
                         break
-        except (tls_psk.TlsError, ValueError) as e:
+        except (tls_psk.TlsError, ValueError, OSError, OpenError) as e:
             self.close()
             raise OpenError("CDTunnel: %s" % e)
 
@@ -271,6 +270,7 @@ class Tunnel:
                                                               socket.inet_ntop(socket.AF_INET6, server),
                                                               rsd_port, mtu))
         self.rsd_port = rsd_port
+        self.sock.settimeout(None)
         self.outgoing = queue.Queue()
         self.stack = Stack(client, server, int(mtu), self.outgoing.put)
         self.closed = False
@@ -317,6 +317,8 @@ class Tunnel:
 
     def close(self):
         self.closed = True
+        if hasattr(self, "outgoing"):
+            self.outgoing.put(None)
         for c in (getattr(self, "sock", None), getattr(self, "control", None)):
             if c is not None:
                 try:

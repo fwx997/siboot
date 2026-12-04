@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -85,6 +86,32 @@ class Recovery(unittest.TestCase):
 
 
 class Cellular(unittest.TestCase):
+    def test_session_that_finishes_after_timeout_is_closed(self):
+        proceed, closed = threading.Event(), threading.Event()
+        def connect():
+            proceed.wait(2)
+            return SimpleNamespace(close=closed.set)
+        try:
+            with self.assertRaises(session.NoRoute):
+                app._bounded(connect, 0.01, "timeout", dispose=lambda value: value.close())
+        finally:
+            proceed.set()
+        self.assertTrue(closed.wait(1), "A late connection was leaked")
+
+    def test_bad_tunnel_handshake_closes_both_connections(self):
+        control_closed, socket_closed = threading.Event(), threading.Event()
+        control = SimpleNamespace(create_tcp_listener=lambda: 50000, psk=b"test", close=control_closed.set)
+        sock = SimpleNamespace(setsockopt=lambda *a: None, settimeout=lambda value: None, close=socket_closed.set)
+        reader = SimpleNamespace(read=lambda: b"not-a-CDTunnel-answer")
+        writer = SimpleNamespace(write=lambda data: None)
+        with patch.object(session, "endpoint", return_value=("127.0.0.1", 49152)), \
+                patch.object(session.rppairing.Control, "open", return_value=control), \
+                patch.object(session.socket, "create_connection", return_value=sock), \
+                patch.object(session.tls_psk, "connect", return_value=(reader, writer)):
+            with self.assertRaises(session.OpenError):
+                session.Tunnel(None)
+        self.assertTrue(control_closed.is_set() and socket_closed.is_set())
+
     def test_cellular_route_uses_the_actual_vpn(self):
         with patch.object(session, "override_endpoint", return_value=None), \
                 patch.object(session.netinfo, "wifi_joined", return_value=False), \

@@ -46,22 +46,33 @@ class NotPairedYet(Exception):
     pass
 
 
-def _bounded(f, secs, why):
+def _bounded(f, secs, why, dispose=None):
     """f() on a thread of its own, at most `secs` seconds: after a-Shell was
     in the background, a tunnel iOS took away may never answer."""
     out = {}
+    guard, expired = threading.Lock(), threading.Event()
 
     def run():
         try:
-            out["value"] = f()
+            value = f()
         except BaseException as e:
-            out["error"] = e
+            with guard:
+                out["error"] = e
+            return
+        with guard:
+            late = expired.is_set()
+            if not late:
+                out["value"] = value
+        if late and dispose is not None:
+            dispose(value)
 
     t = threading.Thread(target=run, daemon=True)
     t.start()
     t.join(secs)
-    if t.is_alive():
-        raise session_mod.NoRoute(why)
+    with guard:
+        if not out:
+            expired.set()
+            raise session_mod.NoRoute(why)
     if "error" in out:
         raise out["error"]
     return out.get("value")
@@ -461,7 +472,8 @@ class App:
             if record is None:
                 raise NotPairedYet(NO_DEVICE)
             cancelled = getattr(self.local, "cancel", None)
-            s = _bounded(lambda: session_mod.Session(record, cancelled), 90, session_mod.NO_ROUTE)
+            s = _bounded(lambda: session_mod.Session(record, cancelled), 90, session_mod.NO_ROUTE,
+                         dispose=lambda value: value.close())
             try:
                 values = services.device_values(s)
             except Exception:
