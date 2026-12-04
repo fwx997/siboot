@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -99,16 +100,28 @@ class InstallLine(unittest.TestCase):
         with open(shim, "w") as f:
             f.write('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
         os.chmod(shim, 0o755)
+        with open(os.path.join(cls.bin, "sitecustomize.py"), "w") as f:
+            f.write("import faulthandler\nfaulthandler.dump_traceback_later(12, repeat=False)\n")
 
     @classmethod
     def tearDownClass(cls):
         cls.site.close()
+        shutil.rmtree(cls.bin)
 
     def env(self, home, base):
         e = {k: v for k, v in os.environ.items() if not k.startswith("SIBOOT_")}
         # a-Shell and a-Shell mini name themselves so; install.sh installs only there.
         e.update(HOME=home, SIBOOT_BASE=base, PATH=self.bin + os.pathsep + os.environ["PATH"], TERM_PROGRAM="a-Shell")
+        e["PYTHONPATH"] = self.bin
         return e
+
+    def stop(self, process):
+        # The shell and the Python it launched share this test's process group.
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=10)
 
     def script(self):
         with open(build.INSTALL, "rb") as f:
@@ -125,7 +138,7 @@ class InstallLine(unittest.TestCase):
         os.makedirs(os.path.join(home, "Documents"))
         env = dict(self.env(home, self.site.url), SIBOOT_DEVICE="127.0.0.1:9")
         p = subprocess.Popen(["/bin/dash"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             env=env, text=True)
+                             env=env, text=True, start_new_session=True)
         p.stdin.write(self.script().decode())
         p.stdin.close()
         lines = []
@@ -146,8 +159,7 @@ class InstallLine(unittest.TestCase):
             self.assertEqual(json.loads(urllib.request.urlopen(req, timeout=10).read()), {"ok": True})
             self.assertEqual(p.wait(20), 0)
         finally:
-            if p.poll() is None:
-                p.kill()
+            self.stop(p)
 
     def test_outside_a_shell_it_says_where_siboot_runs(self):
         home = tempfile.mkdtemp(prefix="siboot-home-")
@@ -224,7 +236,7 @@ class InstallLine(unittest.TestCase):
         env = self.env(home, self.site.url)
         env["SIBOOT_DEVICE"] = "127.0.0.1:9"        # no iPhone: nothing is dialled
         p = subprocess.Popen([sys.executable, "-u", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, env=env, text=True)
+                             stderr=subprocess.STDOUT, env=env, text=True, start_new_session=True)
         lines = []
 
         def read():
@@ -264,8 +276,7 @@ class InstallLine(unittest.TestCase):
             self.assertEqual(p.wait(20), 0)
             wait_for("siboot closed. Type siboot to open it again.")
         finally:
-            if p.poll() is None:
-                p.kill()
+            self.stop(p)
 
 
 if __name__ == "__main__":
