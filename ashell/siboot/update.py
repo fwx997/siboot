@@ -13,7 +13,7 @@ import os
 import re
 import zipfile
 
-from . import BRANCH, REPOSITORY, VERSION, catalog, http, state
+from . import BRANCH, REPOSITORY, VERSION, catalog, http, state, triple
 from .log import line as log
 
 
@@ -104,6 +104,8 @@ def place(zip_path, sha256):
 def run(progress):
     """The published build in place of this one: its version, or None when
     this one is it."""
+    if triple.active():
+        raise RuntimeError("请通过三合一更新源保存新版完整 ZIP，再运行同一 ZIP；不会替换成上游独立安装器。")
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if current() is None or os.path.realpath(here) != os.path.realpath(current()):
         raise RuntimeError("siboot runs from %s, not from its install: run the install line instead." % here)

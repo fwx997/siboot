@@ -2,11 +2,9 @@
 our TCP stack + RSD service map. LocalDevVPN loops 10.7.0.1 back to the
 device's own RemotePairing service (port 49152, or another dynamic port).
 
-a-Shell can run `ifconfig` whenever it likes, so Wi-Fi is read at every
-check (rootshell could only note it at the start; Open Minis could not read
-it at all): on mobile data LocalDevVPN carries the connection but the
-device's services refuse it, so installing and refreshing need Wi-Fi, and
-that is said at once, before any port is knocked on."""
+Connectivity is established by the VPN echo and an RPPairing handshake.
+Wi-Fi presence does not decide whether the device can be reached; cellular
+uses the same verified endpoint and bounded rediscovery."""
 
 import json
 import os
@@ -15,7 +13,7 @@ import socket
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .. import state
 from ..log import line as log
@@ -27,8 +25,8 @@ LOOPBACK = "10.7.0.1"
 PAIRING_PORT = 49152
 
 NO_WIFI = "Not on Wi-Fi. Join Wi-Fi and try again."
-NO_VPN = "LocalDevVPN is not connected. Open it and tap Connect."
-NO_ROUTE = "No connection to the device. Join Wi-Fi and connect LocalDevVPN."
+NO_VPN = "LocalDevVPN 未连接，请打开并点连接，再返回继续。"
+NO_ROUTE = "无法经 LocalDevVPN 连接本机，请检查 VPN、开发者模式和设备解锁状态。"
 
 
 class OpenError(Exception):
@@ -106,14 +104,9 @@ def udp_echo(host, data, wait):
 
 
 def route():
-    """None when Wi-Fi and LocalDevVPN are there, else which one is missing
-    (NO_WIFI, NO_VPN). LocalDevVPN's echo comes back on mobile data too, so
-    Wi-Fi is asked first (`ifconfig`: en0 with an IPv4 address)."""
+    """None when LocalDevVPN carries packets, on Wi-Fi or cellular."""
     if override_endpoint():
         return None
-    if netinfo.wifi_joined() is False:
-        log("device: not on Wi-Fi (no IPv4 address on en0)")
-        return NO_WIFI
     # Two tries: back in the foreground, the first can go nowhere while
     # LocalDevVPN comes back (BariStore 1.1.0's logs).
     for _ in range(2):
@@ -131,12 +124,12 @@ def route():
 ANSWERED, CLOSED, SILENT = "answered", "closed", "silent"
 
 
-def knock(host, port, answer):
+def knock(host, port, answer, connect_timeout=3):
     """Does `port` answer an RPPairing handshake (the RemotePairing service)?
     ANSWERED; CLOSED (refused, or something else took it: look elsewhere);
     SILENT (nothing came back: LocalDevVPN is not carrying it)."""
     try:
-        s = socket.create_connection((host, port), timeout=3)
+        s = socket.create_connection((host, port), timeout=connect_timeout)
     except (ConnectionRefusedError, ConnectionResetError):
         return CLOSED
     except OSError:
@@ -162,42 +155,53 @@ def _saved_port():
 
 
 def endpoint():
-    """Where the RemotePairing service answers. Usually 49152, but iOS takes
-    the first free dynamic port at boot: then the other dynamic ports are
-    knocked on, 32 at a time (as siboot 0.19.1 and Open Minis did), and the
-    port found is remembered. This runs only on Wi-Fi (`route`), where a
-    closed port refuses at once; the page answers meanwhile (threads)."""
+    """Find and verify the current service; a stale silent port is not fatal."""
     e = override_endpoint()
     if e:
         return e
     first = [p for p in (_saved_port(), PAIRING_PORT) if p]
     for port in first:
-        k = knock(LOOPBACK, port, 5)
+        k = knock(LOOPBACK, port, 1, connect_timeout=1)
         if k == ANSWERED:
             return LOOPBACK, port
-        if k == SILENT:
-            raise NoRoute(NO_ROUTE)
-        log("device: port %d refused" % port)
+        log("device: port %d is not ready; finding the current service" % port)
     log("device: %d is not the pairing service; knocking on the other dynamic ports" % PAIRING_PORT)
-    started = time.monotonic()
     ports = [p for p in range(PAIRING_PORT + 1, 65536) if p != 62078 and p not in first]
-    with ThreadPoolExecutor(32) as pool:
-        for at in range(0, len(ports), 32):
-            if time.monotonic() - started > 90:
-                break
-            chunk = ports[at:at + 32]
-            results = list(pool.map(lambda p: (p, knock(LOOPBACK, p, 0.3)), chunk))
-            found = next((p for p, k in results if k == ANSWERED), None)
-            if found:
-                log("device: the pairing service answers on %d" % found)
-                try:
-                    state.write_private(state.path("device-port"), str(found))
-                except OSError:
-                    pass
-                return LOOPBACK, found
-            if all(k == SILENT for _, k in results):
-                raise NoRoute(NO_ROUTE)
-    raise OpenError("The device does not answer through LocalDevVPN: restart the device and try again.")
+    found = scan_ports(LOOPBACK, ports)
+    if found:
+        log("device: the pairing service answers on %d" % found)
+        state.write_private(state.path("device-port"), str(found))
+        return LOOPBACK, found
+    raise OpenError("本机配对服务尚未响应，已停止扫描并保留配对。请确认 LocalDevVPN 已连接后重试。")
+
+
+def scan_ports(host, ports, duration=60, cancelled=None):
+    """Bounded discovery on either network, including a stale silent port."""
+    deadline, remaining = time.monotonic() + duration, iter(ports)
+    pool, pending = ThreadPoolExecutor(8), {}
+    exhausted = False
+    try:
+        while time.monotonic() < deadline and not (cancelled and cancelled.is_set()):
+            while len(pending) < 8 and not exhausted:
+                port = next(remaining, None)
+                if port is None:
+                    exhausted = True
+                    break
+                pending[pool.submit(knock, host, port, 0.3, 0.35)] = port
+                time.sleep(0.002)
+            if not pending:
+                return None
+            done, _ = wait(pending, timeout=min(0.1, max(0, deadline - time.monotonic())),
+                           return_when=FIRST_COMPLETED)
+            for future in done:
+                port = pending.pop(future)
+                if future.result() == ANSWERED:
+                    return port
+    finally:
+        for future in pending:
+            future.cancel()
+        pool.shutdown(wait=True, cancel_futures=True)
+    return None
 
 
 class Tunnel:

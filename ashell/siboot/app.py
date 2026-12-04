@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, install, sources, state
+from . import VERSION, ashell, catalog, companion, handoff, held, install, sources, state, triple
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -186,7 +186,7 @@ class App:
             "device": {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
                        "vpn": None},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
-            "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
+            "choice": None, "custom": None, "run": self._run(triple.default_build()), "task": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "certs": None, "targets": None, "app_ids": None, "jit_apps": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
@@ -220,9 +220,12 @@ class App:
                       "version": k.get("version"), "size": k.get("size")} for p, k in catalog.all_kept()]
         with self.lock:
             i = self.i
-            choice = i["choice"] or {"build": catalog.SIDEINSTALLER, "channel": catalog.STABLE, "version": None}
+            choice = i["choice"] or {"build": triple.default_build(), "channel": catalog.STABLE, "version": None}
             builds = [{"key": b, "name": catalog.NAMES[b], "short": catalog.SHORT[b],
                        "channels": catalog.channels(b, i["madeira_stable"] is True)} for b in catalog.ALL]
+            if triple.active():
+                builds = [dict(b, name="LiveContainer + SideStore + SideInstaller", short="三合一")
+                          if b["key"] == catalog.LIVECONTAINER else b for b in builds]
             versions = None
             if i["versions"] is not None:
                 key, listed = i["versions"]
@@ -230,6 +233,7 @@ class App:
                     {"key": key, "error": listed}
             return {
                 "version": VERSION, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
+                "triple": triple.active(),
                 "account": dict(i["account"]),
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
                 "builds": builds, "custom": i["custom"], "run": i["run"], "task": i["task"],
@@ -380,6 +384,7 @@ class App:
                         t["error"] = error
                     self.i["task"] = t
             finally:
+                triple.cleanup_signed()
                 self.busy_lock.release()
 
         threading.Thread(target=run, daemon=True, name="task").start()
@@ -659,7 +664,7 @@ class App:
 
     def _choice(self):
         with self.lock:
-            return dict(self.i["choice"] or {"build": catalog.SIDEINSTALLER, "channel": catalog.STABLE,
+            return dict(self.i["choice"] or {"build": triple.default_build(), "channel": catalog.STABLE,
                                              "version": None})
 
     def load_versions(self):
@@ -788,6 +793,7 @@ class App:
                         r["error"], r["guide"] = error, guide
                     self.i["question"], self.i["pairing"] = None, None
             finally:
+                triple.cleanup_signed()
                 self.busy_lock.release()
 
         threading.Thread(target=run, daemon=True, name="install").start()
@@ -840,7 +846,7 @@ class App:
         # LocalDevVPN isn't on, the IPA is got first (step 5, early), then
         # LocalDevVPN is asked for.
         self.set_step("network", ACTIVE)
-        self.status("Checking Wi-Fi and LocalDevVPN")
+        self.status("正在检查 LocalDevVPN 和本机连接")
         asked, early = False, None
         while True:
             why = session_mod.route()
@@ -870,7 +876,7 @@ class App:
                 self.set_step("network", ACTIVE)
                 continue
             raise Failure(why, {"title": "Connect LocalDevVPN", "action": None, "steps": [
-                "Join Wi-Fi.", "Open LocalDevVPN and tap Connect.", "Tap Install again."]})
+                "打开 LocalDevVPN 并点连接。", "返回后再次点安装。"]})
         self.set_step("network", DONE)
 
         # 2 · Get pairing file, 3 · Open the device link.
@@ -943,6 +949,8 @@ class App:
         self.set_step("sign", ACTIVE)
         record = flow.load_record()
         ctx = self.context(apple, team)
+        if triple.active():
+            companion.prepare_identity(ctx, session, apple[1].email)
         try:
             sh = install.shared(ctx)
         except (install.InstallError, portal_mod.PortalError) as e:
@@ -978,6 +986,8 @@ class App:
         self.set_step("finish", ACTIVE)
         self.status("Handing over the pairing")
         notes = []
+        if triple.active():
+            companion.hand_over(session, prepared, record, apple[1].email, sh.cert)
         if prepared.build and record is not None:
             sign_in = self.sign_in_handoff(apple, team, sh.cert) if prepared.build in (
                 catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA) else None

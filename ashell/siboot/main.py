@@ -66,7 +66,8 @@ def checklist(app=None):
             "   Settings › Privacy & Security",
             "   (not there? it shows once",
             "   siboot starts pairing)",
-            "2. LocalDevVPN: Connect, on Wi-Fi",
+            "2. LocalDevVPN: Connect",
+            "   Wi-Fi or cellular data",
             "3. Local Network: Allow",
             "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
 
@@ -301,7 +302,9 @@ def serve(saved, restarted, kept):
         say(style(GREEN, "▶") + " " + style(BOLD, "siboot runs in this window."))
         say(style(DIM, "Type quit to close it, log for"))
         say(style(DIM, "its log."))
-    app.refresh_catalog()
+    from . import triple
+    if not triple.active():
+        app.refresh_catalog()
 
     typed = kept.get("lines")
     if typed is None:

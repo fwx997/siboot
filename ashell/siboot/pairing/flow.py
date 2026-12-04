@@ -88,6 +88,4 @@ def run(on_event, cancelled=None):
 
 
 def _why(error):
-    if "Wi-Fi" in error:
-        return "Pairing needs Wi-Fi: join Wi-Fi and try again."
     return error

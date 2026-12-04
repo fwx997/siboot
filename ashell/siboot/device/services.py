@@ -146,6 +146,9 @@ class Afc:
     def remove(self, path):
         self._op(OP_REMOVE, self._path(path))
 
+    def rename(self, source, destination):
+        self._op(0x18, self._path(source) + self._path(destination))
+
     def _fopen(self, path, mode):
         body = self._op(OP_OPEN, struct.pack("<Q", mode) + self._path(path))
         if len(body) < 8:

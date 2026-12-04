@@ -27,7 +27,7 @@ import json
 import os
 import zipfile
 
-from . import VERSION, http, state
+from . import VERSION, http, state, triple
 from .log import line as log
 
 
@@ -88,6 +88,8 @@ def from_key(key):
 def channels(build, madeira_stable_released=False):
     """The channels the picker offers. Madeira's stable once a release from
     0.2.0 on is out."""
+    if build == LIVECONTAINER and triple.active():
+        return [STABLE]
     if build in (SIDESTORE, LIVECONTAINER):
         return [STABLE, NIGHTLY]
     if build == MADEIRA:
@@ -308,6 +310,8 @@ def repo_gone(repo):
 def latest(build, channel, ios):
     """The newest `build` on `channel` that runs on iOS `ios` ("27.2"),
     without downloading it."""
+    if build == LIVECONTAINER and triple.active():
+        return triple.release()
     if build == ALTSTORE:
         found = altstore_versions(ios)
         if not found:
@@ -354,6 +358,8 @@ def latest(build, channel, ios):
 def versions(build, channel, ios):
     """The versions the Advanced picker offers for `build` on `channel`,
     newest first."""
+    if build == LIVECONTAINER and triple.active():
+        return [triple.release()]
     if build == ALTSTORE:
         return altstore_versions(ios)
     if build == MADEIRA and channel == NIGHTLY:
@@ -466,6 +472,8 @@ def download(build, channel, release, dest, progress):
     """`release` as `dest`, unless the file kept there is it already; checked
     against its SHA-256 when one is known, and to be an IPA. `progress` gets
     bytes done and the total."""
+    if build == LIVECONTAINER and triple.active():
+        return triple.download(progress)
     k = kept(dest)
     if k and k.get("key") == release.key:
         log("catalog: %s is %s %s already: not downloaded again" % (dest, NAMES[build], k.get("version")))

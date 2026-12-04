@@ -316,7 +316,7 @@ def sign(ctx, sh, ipa_path, build, record):
         if special == SIDESTORE_LC:
             target = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"),
                           None)
-        if target is not None and cert.machine_id and cert.serial:
+        if target is not None and cert.serial:
             key, name = ("MachineID", "Certificate.p12") if special == STIKSTORE else (
                 "ALTCertificateID", "ALTCertificate.p12")
             info_edits.setdefault(target.dir, {})[key] = cert.serial

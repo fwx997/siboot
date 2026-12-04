@@ -1,0 +1,48 @@
+name: a-Shell triple compatibility
+on:
+  push:
+    branches: [codex/triple-ashell-20261204]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac-native:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Use a-Shell cryptography API version
+        run: python -m pip install cryptography==3.4.8
+      - name: Locate OpenSSL 3
+        run: echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - name: Build Rust protocol oracles
+        run: |
+          mkdir -p ashell/tests/peers/oracle/main-src
+          cp rootshell/src/srp.rs rootshell/src/siphash.rs ashell/tests/peers/oracle/main-src/
+          cp rootshell/src/pairing/opack.rs ashell/tests/peers/oracle/main-src/
+          cargo build --release --manifest-path ashell/tests/peers/oracle/Cargo.toml
+          cargo build --release --manifest-path ashell/tests/peers/smolpeer/Cargo.toml
+          cargo build --manifest-path rootshell/Cargo.toml
+      - name: Verify native local service registration
+        run: python -I ashell/tests/native_local_service.py
+      - name: Run signing, device, pairing and recovery regressions
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          export ORACLE="$PWD/ashell/tests/peers/oracle/target/release/oracle"
+          export SMOLPEER="$PWD/ashell/tests/peers/smolpeer/target/release/smolpeer"
+          export SIBOOT_RUST="$PWD/rootshell/target/debug/siboot"
+          for test in ashell/tests/test_*.py; do python -I "$test" || exit; done
+      - name: Build the compatibility engine
+        run: python ashell/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: siboot-ashell-triple
+          path: |
+            ashell/bin/siboot.zip
+            ashell/triple-entry.py
+            ashell/THIRD_PARTY_NOTICES.md
+          retention-days: 14
