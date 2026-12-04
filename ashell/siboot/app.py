@@ -460,7 +460,8 @@ class App:
             record = flow.load_record()
             if record is None:
                 raise NotPairedYet(NO_DEVICE)
-            s = _bounded(lambda: session_mod.Session(record), 45, session_mod.NO_ROUTE)
+            cancelled = getattr(self.local, "cancel", None)
+            s = _bounded(lambda: session_mod.Session(record, cancelled), 90, session_mod.NO_ROUTE)
             try:
                 values = services.device_values(s)
             except Exception:

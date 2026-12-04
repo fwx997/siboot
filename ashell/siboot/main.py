@@ -90,8 +90,10 @@ def first_start():
     for i, line in enumerate(checklist()):
         say(style(BOLD + ";" + CYAN, line) if i == 0 else line)
     say()
-    say(style(BOLD, "Press Return to open siboot."))
-    read_line()
+    from . import triple
+    if not triple.active():
+        say(style(BOLD, "Press Return to open siboot."))
+        read_line()
     try:
         state.write_private(seen, b"")
     except OSError:
@@ -107,6 +109,9 @@ def local_network_first():
     refused, the window says where to allow it and waits for Return
     (BariStore's way)."""
     from .pairing import flow, netinfo
+    from .device import session
+    if session.override_endpoint():
+        return
     if flow.load_record() is not None:
         return
     wifi = (netinfo.discover().get("wifi") or {}).get("addr")

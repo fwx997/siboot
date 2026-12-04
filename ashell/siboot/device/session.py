@@ -154,7 +154,7 @@ def _saved_port():
         return None
 
 
-def endpoint():
+def endpoint(cancelled=None):
     """Find and verify the current service; a stale silent port is not fatal."""
     e = override_endpoint()
     if e:
@@ -167,7 +167,7 @@ def endpoint():
         log("device: port %d is not ready; finding the current service" % port)
     log("device: %d is not the pairing service; knocking on the other dynamic ports" % PAIRING_PORT)
     ports = [p for p in range(PAIRING_PORT + 1, 65536) if p != 62078 and p not in first]
-    found = scan_ports(LOOPBACK, ports)
+    found = scan_ports(LOOPBACK, ports, cancelled=cancelled)
     if found:
         log("device: the pairing service answers on %d" % found)
         state.write_private(state.path("device-port"), str(found))
@@ -208,8 +208,8 @@ class Tunnel:
     """Pair-verify, createListener, TLS-PSK, CDTunnel, and our TCP stack on
     it."""
 
-    def __init__(self, record):
-        host, pairing_port = endpoint()
+    def __init__(self, record, cancelled=None):
+        host, pairing_port = endpoint(cancelled)
         try:
             self.control = rppairing.Control.open(host, pairing_port, record)
         except rppairing.NotPaired:
@@ -326,8 +326,8 @@ class Tunnel:
 
 
 class Session:
-    def __init__(self, record):
-        self.tunnel = Tunnel(record)
+    def __init__(self, record, cancelled=None):
+        self.tunnel = Tunnel(record, cancelled)
         try:
             rsd = self.tunnel.stack.connect(self.tunnel.rsd_port)
             try:

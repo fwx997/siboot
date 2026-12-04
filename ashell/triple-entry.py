@@ -85,6 +85,7 @@ def main():
     os.environ["SIBOOT_HOME"] = str(directory)
     os.environ["SIBOOT_TRIPLE"] = "1"
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    sys.dont_write_bytecode = True
     for name in [name for name in sys.modules if name == "siboot" or name.startswith("siboot.")]:
         del sys.modules[name]
     sys.path.insert(0, local["engine"])
