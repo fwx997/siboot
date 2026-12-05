@@ -135,9 +135,10 @@ class Prepared:
     is, `expires` its profile's end (unix seconds; 0 unknown), `info` the
     app's Info.plist, `executable` / `sidestore_executable` the zip entries
     of the main executable and SideStore's inside LiveContainer, for the
-    hand-off."""
+    hand-off, `watch_apps` the Apple Watch apps signing left out."""
 
     def __init__(self, **kw):
+        self.watch_apps = []
         self.__dict__.update(kw)
 
 
@@ -224,6 +225,10 @@ def sign(ctx, sh, ipa_path, build, record):
     ipa = bundle.Ipa(ipa_path, reading)
     main = ipa.main_app()
     bundles = ipa.bundles()
+    if ipa.watch_apps:
+        log("install: %s's Apple Watch app left out (%s)" % (main.name, ", ".join(ipa.watch_apps)))
+    if ipa.leftovers:
+        log("install: %d file(s) macOS added to the IPA left out (__MACOSX, ._ files)" % ipa.leftovers)
     special = special_of(main, bundles)
     build = build or catalog.recognize(main.id, special == SIDESTORE_LC)
     madeira = build == catalog.MADEIRA
@@ -342,7 +347,8 @@ def sign(ctx, sh, ipa_path, build, record):
     return Prepared(ipa=out, source=ipa_path, bundle_id=main_new, original_id=main.id, name=main.name,
                     version=main.version, build=build, expires=expires, cert_serial=cert.serial,
                     info=dict(main.info), executable="%s/%s" % (main.dir, main.executable),
-                    sidestore_executable="%s/%s" % (framework.dir, framework.executable) if framework else None)
+                    sidestore_executable="%s/%s" % (framework.dir, framework.executable) if framework else None,
+                    watch_apps=list(ipa.watch_apps))
 
 
 def signed_path():

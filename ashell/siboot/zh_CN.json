@@ -901,5 +901,19 @@
   "Open ": "打开 ",
   "No": "否",
   "On": "已开启",
-  "Use this certificate?": "使用此证书？"
+  "Use this certificate?": "使用此证书？",
+  "siboot refresh  refresh your apps": "siboot refresh  续签应用",
+  "                refresh one app": "                续签指定应用",
+  "its log, refresh to refresh your": "日志，refresh 续签",
+  "apps.": "应用。",
+  "siboot runs here: quit closes it, log prints its log, refresh refreshes your apps.": "siboot 正在运行：quit 退出，log 查看日志，refresh 续签应用。",
+  "Can't refresh: %s needs an answer on siboot's page. Type siboot, then refresh from My apps.": "无法续签：请打开 siboot 完成“%s”，再从“我的应用”续签。",
+  "Can't refresh: siboot stopped answering.": "无法续签：siboot 已停止响应。",
+  "Can't refresh: %s": "无法续签：%s",
+  "The refresh ended: its answer is on siboot's page.": "续签已结束，请在 siboot 中查看结果。",
+  "Refreshing": "正在续签",
+  "No Pair with siboot? Go back from Developer Mode and open it again.": "未看到“与 siboot 配对”？退出开发者模式页面后重新进入。",
+  "Wi-Fi on, and %s on in Settings › Privacy & Security › Local Network.": "请开启 Wi-Fi，并允许 %s 使用本地网络。",
+  "Still nothing: restart the iPhone, then pair again.": "仍未显示时，重启设备后重试配对。",
+  "iOS stopped %s for %s while you were away, so Settings couldn’t find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "%s 在后台暂停了 %s。请保持画中画开启，再进入开发者模式。"
 }

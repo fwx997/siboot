@@ -19,7 +19,12 @@ before it was a rule; PAIRING.md tells the whole story):
   siboot always did; a wrong code means a new one at the next try.
 * a-Shell must keep running while Settings is in front: that is the page's
   job (a silent sound and Picture in Picture, PAIRING.md); a second that took
-  much longer than a second is reported as a suspension.
+  much longer than a second is reported as a suspension (`on_suspend`, for
+  the page to say why "Pair with siboot" didn't show).
+* Every socket made again after a suspension, and when they stop working: iOS
+  takes a suspended app's sockets (the listener then shows readable and
+  accepts nothing, and the sends fail). The same name, on the same port
+  while it's free, announced every second again for 30 s.
 """
 
 import json
@@ -40,12 +45,13 @@ def new_code():
     return "%06d" % random.SystemRandom().randrange(1000000)
 
 
-def listen():
+def listen(prefer=None):
     """A TCP listener on every address (IPv6 dual-stack when there is IPv6),
-    on a random port from 49200 to 61199."""
+    on `prefer` while it's free (the port announced already), else on a
+    random port from 49200 to 61199."""
     last = None
-    for _ in range(30):
-        port = random.randint(49200, 61199)
+    for i in range(30):
+        port = prefer if prefer and i == 0 else random.randint(49200, 61199)
         for family in (socket.AF_INET6, socket.AF_INET):
             s = None
             try:
@@ -68,10 +74,11 @@ def listen():
 
 class Announcer:
     """state: starting → announcing → connected → code → paired, or failed /
-    stopped. Callbacks: on_state(state, text), on_log(text)."""
+    stopped. Callbacks: on_state(state, text), on_log(text),
+    on_suspend(seconds) (a-Shell was stopped that long)."""
 
     def __init__(self, data_dir, name="siboot", way_ids=ways.DEFAULT, ttl=120, interval=3.0,
-                 on_state=None, on_log=None, net_info=None):
+                 on_state=None, on_log=None, net_info=None, on_suspend=None):
         self.dir = data_dir
         self.name = name
         self.way_ids = list(way_ids)
@@ -79,6 +86,7 @@ class Announcer:
         self.interval = interval
         self.on_state = on_state or (lambda state, text: None)
         self.log = on_log or (lambda text: None)
+        self.on_suspend = on_suspend or (lambda seconds: None)
         self.info = net_info
         self.state = "starting"
         self.code = ""
@@ -92,6 +100,11 @@ class Announcer:
         self.stop_flag = threading.Event()
         self.thread = None
         self.started = 0.0
+        self.fast_since = 0.0       # every second for FAST_FOR from here: the start, or sockets made again
+        self.label = ""
+        self.sent_once = False      # an announcement got through: Local Network access is there
+        self.renew = threading.Event()      # the sockets are to be made again
+        self.accept_fails = 0
 
     def _set(self, state, text=""):
         self.state = state
@@ -102,64 +115,89 @@ class Announcer:
     def start(self):
         os.makedirs(self.dir, exist_ok=True)
         self.sweep()
-        info = self.info or netinfo.discover()
-        net = ways.Net(info)
+        net = ways.Net(self.info or netinfo.discover())
         if not net.ip:
             self.error = "首次配对请连接 Wi-Fi 或另一台手机的热点；配对后可使用蜂窝安装和恢复。"
             self._set("failed", self.error)
             return False
-        for wid in self.way_ids:
-            w = ways.Way(net, wid)
-            try:
-                w.open()
-                self.ways.append(w)
-            except (OSError, ValueError) as e:
-                self.log("way %s not used: %s" % (wid, ways.err_text(e) if isinstance(e, OSError) else e))
+        self.ways = self._open_ways(net)
         if not self.ways:
             self.error = "no way to announce on this network"
             self._set("failed", self.error)
             return False
         self.identity = identity.HostIdentity.generate()
         self.listener = listen()
-        port = self.listener.getsockname()[1]
-        label = "siboot-%s.local" % self.identity.identifier.lower().replace("-", "")[:8]
-        self.ann = mdns.Announcement(SERVICE, self.identity.identifier, label, [net.ip], port,
-                                     self.identity.txt(self.name))
-        self._remember()
-        self.started = time.time()
+        self.label = "siboot-%s.local" % self.identity.identifier.lower().replace("-", "")[:8]
+        self._announcement(net.ip, self.listener.getsockname()[1])
+        self.started = self.fast_since = time.time()
         self.log("announcing “%s” on port %d through %s; A %s, TTL %d s" % (
-            self.name, port, ", ".join(w.id for w in self.ways), net.ip, self.ttl))
+            self.name, self.ann.port, ", ".join(w.id for w in self.ways), net.ip, self.ttl))
         self._set("announcing")
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
         threading.Thread(target=self._watch, daemon=True).start()
         return True
 
+    def _open_ways(self, net):
+        opened = []
+        for wid in self.way_ids:
+            w = ways.Way(net, wid)
+            try:
+                w.open()
+                opened.append(w)
+            except (OSError, ValueError) as e:
+                self.log("way %s not used: %s" % (wid, ways.err_text(e) if isinstance(e, OSError) else e))
+        return opened
+
+    def _announcement(self, ip, port):
+        self.ann = mdns.Announcement(SERVICE, self.identity.identifier, self.label, [ip], port,
+                                     self.identity.txt(self.name))
+        self._remember()
+
     # -- the loop ---------------------------------------------------------------------
 
     def _send(self, ttl):
+        """The announcement through every way; whether any got through."""
         packet = self.ann.packet(ttl)
+        through = False
         for w in self.ways:
+            before = w.sent
             err = w.send(packet)
+            through = through or w.sent > before
             if err and w.failed == 1:
                 self.log("way %s: %s" % (w.id, err))
+        if through:
+            self.sent_once = True
+        return through
 
     def _loop(self):
-        due = 0.0
+        due = next_renew = 0.0
+        misses = 0          # sends in a row that got nowhere, after some got through
         try:
             while not self.stop_flag.is_set():
                 now = time.time()
+                if self.renew.is_set() and now >= next_renew:
+                    self.renew.clear()
+                    next_renew = now + 3.0          # at most once every 3 s
+                    if self._reopen():
+                        due = 0.0
+                    else:
+                        self.renew.set()
                 if now >= due:
-                    self._send(self.ttl)
-                    due = now + (1.0 if now - self.started < FAST_FOR else self.interval)
+                    if self._send(self.ttl):
+                        misses = 0
+                    elif self.sent_once:
+                        misses += 1
+                        if misses == 3:             # once until one gets through again
+                            self.log("3 announcements in a row got nowhere: making the sockets again")
+                            self.renew.set()
+                    due = now + (1.0 if now - self.fast_since < FAST_FOR else self.interval)
                 for w in self.ways:
                     w.drain()
-                if not select.select([self.listener], [], [], 0.2)[0]:
+                got = self._accept()
+                if got is None:
                     continue
-                try:
-                    conn, addr = self.listener.accept()
-                except OSError:
-                    continue
+                conn, addr = got
                 self.log("the device connected from %s" % addr[0])
                 self._set("connected")
                 threading.Thread(target=self._session, args=(conn,), daemon=True).start()
@@ -168,6 +206,54 @@ class Announcer:
             self._set("failed", self.error)
         finally:
             self._close()
+
+    def _accept(self):
+        """(conn, addr) when the device connects within 0.2 s, else None. A
+        listener that fails 3 times in a row (iOS took it: it shows readable
+        and accepts nothing) is made again; never a busy loop."""
+        try:
+            if not select.select([self.listener], [], [], 0.2)[0]:
+                self.accept_fails = 0
+                return None
+            got = self.listener.accept()
+            self.accept_fails = 0
+            return got
+        except (OSError, ValueError) as e:
+            self.accept_fails += 1
+            if self.accept_fails == 3:
+                self.log("the listener failed (%s): making it again" % (
+                    ways.err_text(e) if isinstance(e, OSError) else e))
+                self.renew.set()
+            time.sleep(0.2)
+            return None
+
+    def _reopen(self):
+        """Every socket made again: the same name and identity, on the same
+        port while it's free, announced every second again. False when it
+        can't be yet (no Wi-Fi): tried again 3 s later."""
+        net = ways.Net(self.info or netinfo.discover())
+        fresh = self._open_ways(net) if net.ip else []
+        if not fresh:
+            self.log("can't announce again yet: %s" % ("no way opens" if net.ip else "no Wi-Fi IPv4 address"))
+            return False
+        for w in self.ways:
+            w.close()
+        self.ways = fresh
+        try:
+            self.listener.close()
+        except OSError:
+            pass
+        self.accept_fails = 0
+        try:
+            self.listener = listen(self.ann.port)
+        except OSError as e:
+            self.log("can't listen again yet: %s" % e)
+            return False
+        self._announcement(net.ip, self.listener.getsockname()[1])
+        self.fast_since = time.time()
+        self.log("announcing again on port %d through %s; A %s" % (
+            self.ann.port, ", ".join(w.id for w in self.ways), net.ip))
+        return True
 
     def _issue(self):
         self.code = new_code()
@@ -205,11 +291,17 @@ class Announcer:
         self.stop_flag.set()
 
     def _watch(self):
+        """A second that took much longer than a second: iOS stopped a-Shell
+        (no Picture in Picture played). Nothing was announced meanwhile and
+        iOS may have taken the sockets: they're made again."""
         last = time.time()
         while not self.stop_flag.wait(1.0):
             now = time.time()
             if now - last > 3.5:
-                self.log("a-Shell was suspended for %.0f s: nothing was announced meanwhile" % (now - last - 1))
+                gone = now - last - 1
+                self.log("a-Shell was suspended for %.0f s: nothing was announced meanwhile" % gone)
+                self.renew.set()
+                self.on_suspend(gone)
             last = now
 
     # -- the end -----------------------------------------------------------------------

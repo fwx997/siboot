@@ -1,6 +1,8 @@
 """The `siboot` command in a-Shell.
 
     siboot             open siboot
+    siboot refresh     refresh the apps siboot installed
+    siboot refresh ID  refresh one (its bundle ID)
     siboot update      update siboot
     siboot log         print the log
     siboot --version
@@ -9,11 +11,14 @@ siboot runs in the a-Shell window it was started in and shows its page in
 that window's own browser (`internalbrowser`): a-Shell keeps running only
 while it's in front, or while a Picture in Picture it plays is shown
 (pairing), and Safari would leave it in the background with nothing playing.
-Typed in that window while it runs: `quit` quits, `log` prints the log; an
-empty line does nothing. `siboot` typed in another window finds the running
-one and shows its page there. As BariStore does, siboot makes its page's
-listener again when iOS took it (web.py), and starts again into a new build
-after an update, at the same address (the page reloads by itself)."""
+Typed in that window while it runs: `quit` quits, `log` prints the log,
+`refresh` refreshes; an empty line does nothing. `siboot` typed in another
+window finds the running one and shows its page there, and `siboot refresh`
+(a Shortcut's Execute Command, README) has it refresh, or refreshes without
+the page when none runs, answering in one line as BariStore's `baristore
+refresh` does. As BariStore does, siboot makes its page's listener again when
+iOS took it (web.py), and starts again into a new build after an update, at
+the same address (the page reloads by itself)."""
 
 import os
 import queue
@@ -21,6 +26,7 @@ import socket
 import sys
 import textwrap
 import threading
+import time
 
 from . import VERSION, ashell, held, i18n, state
 from .log import line as log
@@ -28,6 +34,9 @@ from .log import line as log
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
 
 USAGE = """siboot          open siboot
+siboot refresh  refresh your apps
+siboot refresh BUNDLE-ID
+                refresh one app
 siboot update   update siboot
 siboot log      print the log
 siboot --version"""
@@ -179,12 +188,18 @@ class Running:
 
     def answers(self):
         """Whether a siboot answers here (one running in another window)."""
+        return (self.ask("api/ping") or {}).get("siboot") is True
+
+    def ask(self, path, body=None, timeout=4):
+        """The running siboot's JSON answer (a POST of `body`, else a GET),
+        or None."""
         from . import http
         try:
-            r = http.Client(timeout=4, fresh=True).get(self.url() + "api/ping")
-            return r.ok and (r.json() or {}).get("siboot") is True
+            c = http.Client(timeout=timeout, fresh=True)
+            r = c.post(self.url() + path, json=body) if body is not None else c.get(self.url() + path)
+            return r.json() if r.ok else None
         except Exception:
-            return False
+            return None
 
 
 def free_port(saved):
@@ -235,7 +250,8 @@ def main(argv, restarted=False, kept=None):
     if command in ("--version", "-V"):
         say("siboot %s" % VERSION)
         return 0
-    if command in ("-h", "--help", "help") or (command not in (None, "update", "log")) or len(argv) > 1:
+    if command in ("-h", "--help", "help") or command not in (None, "update", "log", "refresh") or \
+            len(argv) > (2 if command == "refresh" else 1):
         say(USAGE)
         return 0 if command in ("-h", "--help", "help") else 2
     if command == "log":
@@ -244,6 +260,9 @@ def main(argv, restarted=False, kept=None):
         return 0
     running = Running.load()
     there = running if running and running.answers() else None
+    if command == "refresh":
+        only = argv[1] if len(argv) > 1 else None
+        return refresh_there(there, only) if there else refresh_here(only)
     if command == "update":
         if there:
             say(style(BOLD, "siboot is running: update it"))
@@ -271,6 +290,100 @@ def update():
         say(style(GREEN, "✓") + " " + style(BOLD, "Updated to %s." % version))
         say("Type siboot to open it.")
     return 0
+
+
+FAILING = "Can't refresh"
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+def ended(task, asked=None):
+    """A refresh's answer in one plain line (a Shortcut gets the command's
+    output: BariStore 1.2.4-alpha.1); whether it went well."""
+    error = one_line(task.get("error") or "")
+    if asked:
+        say("%s: %s needs an answer on siboot's page. Type siboot, then refresh from My apps." % (FAILING, asked))
+    elif error:
+        say("%s: %s" % (FAILING, error[:1].lower() + error[1:]))
+    else:
+        say(one_line(task.get("result") or "Done."))
+    return not error and not asked
+
+
+def follow(snapshot, on_question):
+    """A refresh task followed to its end: its answer said; 0 when it went
+    well. `snapshot()`: siboot's state, None when it didn't answer.
+    `on_question(question)`: what to do with a question it asks; the title
+    to report it by when it was answered with Cancel."""
+    lost, seen, asked = 0, None, None
+    while True:
+        time.sleep(0.5)
+        s = snapshot()
+        if s is None:
+            lost += 1
+            if lost == 20:
+                say("%s: siboot stopped answering." % FAILING)
+                return 1
+            continue
+        lost = 0
+        q = s.get("question")
+        if q and q.get("id") != seen:
+            seen = q.get("id")
+            asked = on_question(q) or asked
+        task = s.get("task")
+        if task is None:
+            say("The refresh ended: its answer is on siboot's page.")
+            return 0
+        if not task.get("running"):
+            return 0 if ended(task, asked) else 1
+
+
+def refresh_there(running, only):
+    """`siboot refresh` while siboot runs (in another window): that one
+    refreshes, its page showing it too; a question it asks is answered on
+    the page, shown here."""
+    request = {"action": "refresh", "bundle_id": only} if only else {"action": "refresh"}
+    reply = running.ask("api/action", request, timeout=8)
+    if not reply or reply.get("ok") is not True:
+        say("%s: %s" % (FAILING, one_line((reply or {}).get("message") or "siboot didn't answer.")))
+        return 1
+    return follow(lambda: running.ask("api/state", timeout=8), lambda q: show_page(running.url()))
+
+
+def refresh_here(only):
+    """`siboot refresh` with no siboot running: refreshed in this window,
+    without the page. A question it asks (a sign-in, a team) needs the
+    page: it's answered with Cancel, and said."""
+    from . import app as app_mod
+    log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
+    held.start()
+    app = app_mod.App()
+    try:
+        app.spawn_task("apps", "Refreshing", lambda x: x.refresh(only))
+
+        def cancel(q):
+            app.answer(q.get("id"), None)
+            return q.get("title") or "A question"
+
+        return follow(app.snapshot, cancel)
+    finally:
+        app.drop_session()
+        held.stop()
+
+
+def refresh_typed(app, running, parts):
+    """`refresh` (or `siboot refresh`, with a bundle ID or not) typed in
+    siboot's window: the page's refresh, its answer said here at its end."""
+    from .app import BUSY
+    args = parts[2:] if parts[0] == "siboot" else parts[1:]
+    only = args[0] if args else None
+    if not app.spawn_task("apps", "Refreshing", lambda x: x.refresh(only)):
+        say("%s: %s" % (FAILING, BUSY))
+        return
+    threading.Thread(target=follow, args=(app.snapshot, lambda q: show_page(running.url())), daemon=True,
+                     name="refresh").start()
 
 
 def read_lines(typed):
@@ -314,7 +427,8 @@ def serve(saved, restarted, kept):
         show_page(running.url())
         say(style(GREEN, "▶") + " " + style(BOLD, "siboot runs in this window."))
         say(style(DIM, "Type quit to close it, log for"))
-        say(style(DIM, "its log."))
+        say(style(DIM, "its log, refresh to refresh your"))
+        say(style(DIM, "apps."))
     from . import triple
     if not triple.active():
         app.refresh_catalog()
@@ -334,19 +448,22 @@ def serve(saved, restarted, kept):
                 line = typed.get_nowait()
             except queue.Empty:
                 continue
-            # "quit" quits, "log" prints the log, other words get a hint; an
-            # empty line and the input's end do nothing (a Shortcut's Execute
-            # Command can send one: BariStore 1.2.4-alpha.1).
+            # "quit" quits, "log" prints the log, "refresh" refreshes, other
+            # words get a hint; an empty line and the input's end do nothing
+            # (a Shortcut's Execute Command can send one: BariStore 1.2.4-alpha.1).
             if line is None or not line.strip():
                 continue
             word = line.strip()
+            parts = word.split()
             if word in ("q", "quit", "exit"):
                 event = "quit"
                 break
             if word in ("log", "siboot log"):
                 say(state.read_text("siboot.log").rstrip())
+            elif parts[:1] == ["refresh"] or parts[:2] == ["siboot", "refresh"]:
+                refresh_typed(app, running, parts)
             else:
-                lines("siboot runs here: quit closes it, log prints its log.")
+                lines("siboot runs here: quit closes it, log prints its log, refresh refreshes your apps.")
     except KeyboardInterrupt:
         event = "quit"
     server.stop()

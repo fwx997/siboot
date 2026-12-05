@@ -540,6 +540,11 @@ class App:
                 with self.lock:
                     self.i["pairing"] = {"code": None}
                 self.show("Wrong code. Tap Pair with siboot again for a new one (%d tries left)." % value)
+            elif kind == "suspended":
+                # The Picture in Picture was closed (or never played): the page says why Settings showed nothing.
+                with self.lock:
+                    if self.i["pairing"] is not None:
+                        self.i["pairing"] = dict(self.i["pairing"], stopped=value)
             elif kind == "paired":
                 self.show("Paired with %s" % value)
 
@@ -1014,6 +1019,8 @@ class App:
                     raise Failure("%s is installed, but couldn't be given the pairing file (%s). Write it from "
                                   "Tools › Pairing." % (prepared.name, e))
                 notes.append("Couldn't give %s the pairing file (%s)." % (prepared.name, e))
+        if prepared.watch_apps:
+            notes.append("Its Apple Watch app was left out: a sideloaded app can't put one on the Watch.")
         if build == catalog.CUSTOM:
             ipa = self.keep_custom(prepared)
         first = all(e.team != team.id for e in install.installed())
@@ -1082,7 +1089,8 @@ class App:
         from the IPA it was installed from."""
         entries = [e for e in install.installed() if only is None or e.bundle_id == only]
         if not entries:
-            raise Failure("siboot didn't install this app, so it has no IPA to sign it again from.")
+            raise Failure("siboot didn't install this app, so it has no IPA to sign it again from." if only else
+                          "siboot hasn't installed an app yet: there's nothing to refresh.")
         session = self.device_for_tool()
         apple = self.apple()
         team = self.team(apple)

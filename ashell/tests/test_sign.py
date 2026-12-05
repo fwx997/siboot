@@ -154,6 +154,42 @@ class Bundles(unittest.TestCase):
             self.assertEqual(read("Payload/A.app/res.txt"), b"resource" * 5000)
         helpers.rmtree(d)
 
+    def test_leaves_out_watch_apps_and_what_macos_added(self):
+        """The Apple Watch app and macOS's AppleDouble files (one beside the
+        app in Payload/, as in Nightflix's newest IPA) and __MACOSX/ are
+        neither signed nor written; a ._ file that isn't AppleDouble stays."""
+        double = bundle.APPLE_DOUBLE + b"\x00\x02\x00\x00" + b"\x00" * 40
+        files = [
+            ("Payload/A.app/Info.plist", info("com.a", "A"), 0o644),
+            ("Payload/A.app/A", macho(0x8000), 0o755),
+            ("Payload/._A.app", double, 0o644),
+            ("Payload/A.app/._A", double, 0o644),
+            ("__MACOSX/Payload/A.app/._Info.plist", double, 0o644),
+            ("Payload/A.app/._legit", b"not AppleDouble", 0o644),
+            ("Payload/A.app/Watch/W.app/Info.plist", info("com.a.watchkitapp", "W",
+                                                          {"WKCompanionAppBundleIdentifier": "com.a"}), 0o644),
+            ("Payload/A.app/Watch/W.app/W", macho(0x8000), 0o755),
+            ("Payload/A.app/Watch/W.app/PlugIns/E.appex/Info.plist", info("com.a.watchkitapp.e", "E"), 0o644),
+            ("Payload/A.app/Watch/W.app/PlugIns/E.appex/E", macho(0x8000), 0o755),
+        ]
+        d = scratch("left-out")
+        src, out_path = os.path.join(d, "in.ipa"), os.path.join(d, "out.ipa")
+        make_ipa(src, files)
+        ipa = bundle.Ipa(src)
+        self.assertEqual((ipa.leftovers, ipa.watch_apps), (3, ["W.app"]))
+        self.assertEqual([b.dir for b in ipa.bundles()], ["Payload/A.app"])
+        plan = bundle.Plan(self.id, {"Payload/A.app": bundle.Signing("com.a.T", b"profile",
+                                                                     {"application-identifier": "T.com.a.T"})})
+        ipa.write(bundle.sign(ipa, plan, out_path))
+        with zipfile.ZipFile(out_path) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(sorted(z.namelist()), sorted([
+                "Payload/A.app/A", "Payload/A.app/Info.plist", "Payload/A.app/._legit",
+                "Payload/A.app/_CodeSignature/CodeResources", "Payload/A.app/embedded.mobileprovision"]))
+            res = plistlib.loads(z.read("Payload/A.app/_CodeSignature/CodeResources"))
+            self.assertEqual(sorted(res["files2"]), ["._legit", "embedded.mobileprovision"])
+        helpers.rmtree(d)
+
     def test_peek_counts_and_refusals(self):
         d = scratch("peek")
         path = os.path.join(d, "a.ipa")
@@ -166,7 +202,8 @@ class Bundles(unittest.TestCase):
             ("Payload/A.app/Frameworks/F.framework/Info.plist", info("com.f", "F"), 0o644),
         ])
         p = bundle.peek(path)
-        self.assertEqual((p.name, p.id, p.version, p.extensions, p.removable), ("Ä", "com.a", "2.1", 2, 1))
+        # The Watch app isn't counted: signing leaves it out.
+        self.assertEqual((p.name, p.id, p.version, p.extensions, p.removable), ("Ä", "com.a", "2.1", 1, 1))
         junk = os.path.join(d, "junk.ipa")
         with open(junk, "wb") as f:
             f.write(os.urandom(300000))

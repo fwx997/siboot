@@ -89,6 +89,12 @@ def _mode(info):
     return mode if mode else 0o644
 
 
+def _head(z, info):
+    """An entry's first 4 bytes."""
+    with z.open(info) as f:
+        return f.read(4)
+
+
 def _plist(data):
     try:
         v = plistlib.loads(data)
@@ -102,13 +108,38 @@ def names(path):
         return z.namelist()
 
 
+APPLE_DOUBLE = b"\x00\x05\x16\x07"
+
+
+def watch_app(name):
+    """The Apple Watch app a path in an IPA is in (`Payload/<App>.app/Watch/<Watch>.app/…`), else None."""
+    parts = name.split("/")
+    if len(parts) > 3 and parts[0] == "Payload" and parts[1].endswith(".app") and parts[2] == "Watch":
+        return parts[3]
+    return None
+
+
+def macos_leftover(z, info):
+    """Whether an archive entry is something macOS put beside the app's own
+    files: anything under __MACOSX/, or an AppleDouble file (`._<name>`, a
+    file's extended attributes, written beside it on a volume that has
+    none). Nightflix's newest IPA has a Payload/._Nightflix.app file beside
+    its app, the one difference from 3.0.0, which installs; the newest
+    failed to install."""
+    name = info.filename
+    if name.startswith("__MACOSX/"):
+        return True
+    return name.rsplit("/", 1)[-1].startswith("._") and _head(z, info) == APPLE_DOUBLE
+
+
 def extension_counts(file_names):
     """From an IPA's file names: how many bundles besides the app need an App
-    ID of their own (extensions, a watch app), and how many of them Remove
-    extensions takes out (the app's PlugIns/ and Extensions/)."""
+    ID of their own (its extensions; a Watch app is left out when it's
+    signed), and how many of them Remove extensions takes out (the app's
+    PlugIns/ and Extensions/)."""
     dirs = sorted({n[:-len("/Info.plist")] for n in file_names if n.endswith("/Info.plist")
-                   and n.startswith("Payload/") and bundle_kind(n[:-len("/Info.plist")].rsplit("/", 1)[-1])
-                   in (APP, EXTENSION)})
+                   and n.startswith("Payload/") and not watch_app(n)
+                   and bundle_kind(n[:-len("/Info.plist")].rsplit("/", 1)[-1]) in (APP, EXTENSION)})
     main = next((d for d in dirs if d.count("/") == 1), None)
     if main is None:
         return 0, 0
@@ -195,10 +226,20 @@ class Ipa:
         is hashed as it is read and later copied from the file as it was, so a
         big app needs neither its size nor its unpacked size in memory.
         `progress` gets the compressed bytes done and their total. The file
-        must stay as it is until the IPA is written."""
+        must stay as it is until the IPA is written.
+
+        Left out, so neither signed nor written: what macOS added to the
+        archive (`macos_leftover`; counted in `leftovers`), and the app's
+        Apple Watch app (named in `watch_apps`). A sideloaded app can't put
+        its Watch app on the Watch (the profile lists only this iPhone), and
+        the Watch app still names the app's old identifier
+        (WKCompanionAppBundleIdentifier), which installd checks: IPAs with
+        one failed until it was deleted by hand."""
         self.path = path
         self.files = {}
         self.order = []
+        self.leftovers = 0
+        self.watch_apps = []
         z = archive(path)
         try:
             infos = []
@@ -208,6 +249,14 @@ class Ipa:
                 name = info.filename
                 if name.startswith("/") or ".." in name.split("/"):
                     raise BundleError("unsafe path in IPA: %s" % name)
+                if macos_leftover(z, info):
+                    self.leftovers += 1
+                    continue
+                watch = watch_app(name)
+                if watch:
+                    if watch not in self.watch_apps:
+                        self.watch_apps.append(watch)
+                    continue
                 infos.append(info)
                 self.order.append(name)
             total = sum(i.compress_size for i in infos) or 1

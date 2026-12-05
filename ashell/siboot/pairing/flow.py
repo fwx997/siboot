@@ -42,8 +42,10 @@ class Failed(Exception):
 
 def run(on_event, cancelled=None):
     """Pairs; the PairingRecord. `on_event(kind, value)`: ("waiting", None),
-    ("code", (code, attempt)), ("wrong", tries_left), ("paired", name).
-    `cancelled` (an Event): the page's Cancel, within a second."""
+    ("code", (code, attempt)), ("wrong", tries_left), ("paired", name),
+    ("suspended", seconds): iOS stopped a-Shell that long (no Picture in
+    Picture played), announced again since. `cancelled` (an Event): the
+    page's Cancel, within a second."""
     done = threading.Event()
     seen = {"wrong": 0}
 
@@ -61,7 +63,8 @@ def run(on_event, cancelled=None):
             done.set()
 
     ann = announcer.Announcer(state.home(), DISPLAY_NAME, ways.DEFAULT, on_state=on_state,
-                              on_log=lambda line: log("pair: %s" % line))
+                              on_log=lambda line: log("pair: %s" % line),
+                              on_suspend=lambda seconds: on_event("suspended", int(seconds)))
     if not ann.start():
         raise Failed(_why(ann.error))
     try:
@@ -70,7 +73,7 @@ def run(on_event, cancelled=None):
             if cancelled is not None and cancelled.is_set():
                 raise Failed(CANCELLED)
             waited = time.monotonic() - started
-            if waited > LOCAL_NETWORK_WAIT and ann.state == "announcing" and not any(w.sent for w in ann.ways):
+            if waited > LOCAL_NETWORK_WAIT and ann.state == "announcing" and not ann.sent_once:
                 log("pair: nothing could be sent (%s): no Local Network access" % "; ".join(
                     w.last_error for w in ann.ways if w.last_error))
                 raise Failed(LOCAL_NETWORK)

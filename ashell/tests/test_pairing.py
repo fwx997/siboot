@@ -207,6 +207,61 @@ class Pairing(unittest.TestCase):
         self.assertFalse(a.start())
         self.assertEqual(a.state, "failed")
 
+    def made_again(self, port, listener, first_ways):
+        """New sockets, the same name on the same port, and the device still pairs."""
+        wait(lambda: self.a.listener is not listener, "the listener made again")
+        self.assertEqual(self.a.ann.port, port)
+        self.assertTrue(all(w.sock is None for w in first_ways))
+        self.assertEqual([w.id for w in self.a.ways], ["uni-wifi", "bc-subnet"])
+        result = mock_device.pair("127.0.0.1", port, lambda: wait(lambda: self.a.code, "the code") or self.a.code)
+        self.assertEqual(result["identifier"], self.a.identity.identifier)
+        wait(lambda: self.a.state == "paired", "paired")
+
+    def test_sockets_made_again_after_a_suspension(self):
+        """iOS stopped a-Shell (the Picture in Picture closed) and may have
+        taken its sockets: on_suspend says how long, and they're made again."""
+        clock = Clock()
+        announcer.time = clock
+        try:
+            suspended = []
+            self.a.on_suspend = suspended.append
+            self.assertTrue(self.a.start())
+            wait(lambda: 120 in self.responder.ttls("siboot"), "the announcement")
+            port, listener, first = self.a.ann.port, self.a.listener, list(self.a.ways)
+            clock.skew += 60
+            wait(lambda: suspended, "the suspension")
+            self.assertAlmostEqual(suspended[0], 60, delta=2)
+            self.made_again(port, listener, first)
+        finally:
+            announcer.time = time
+
+    def test_a_listener_ios_took_is_made_again(self):
+        self.assertTrue(self.a.start())
+        port, listener, first = self.a.ann.port, self.a.listener, list(self.a.ways)
+        listener.close()
+        self.made_again(port, listener, first)
+
+    def test_sends_that_stop_getting_through_make_the_sockets_again(self):
+        self.assertTrue(self.a.start())
+        wait(lambda: self.a.sent_once, "a send")
+        port, listener, first = self.a.ann.port, self.a.listener, list(self.a.ways)
+        for w in first:
+            w.sock.close()
+        self.made_again(port, listener, first)
+
+
+class Clock:
+    """time for the announcer, `skew` seconds ahead: a suspension."""
+
+    def __init__(self):
+        self.skew = 0
+
+    def time(self):
+        return time.time() + self.skew
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
 
 class Flow(unittest.TestCase):
     """flow.run as the store runs it: events, the record saved and read back,
@@ -284,6 +339,37 @@ class Flow(unittest.TestCase):
         events, out = self.run_flow(device)
         self.assertNotIn("error", out)
         self.assertEqual([k for k, _ in events], ["waiting", "code", "wrong", "code", "paired"])
+
+    def test_a_suspension_is_told(self):
+        clock = Clock()
+        announcer.time = clock
+        # The iPhone connects once the listener is made again, as it would
+        # after the new announcement: connecting while the old one closes is
+        # reset.
+        reopened, reopen = threading.Event(), announcer.Announcer._reopen
+
+        def reopen_and_tell(ann):
+            done = reopen(ann)
+            if done:
+                reopened.set()
+            return done
+        announcer.Announcer._reopen = reopen_and_tell
+        try:
+            def device(port, events):
+                clock.skew += 45
+                wait(lambda: any(k == "suspended" for k, _ in events), "the suspension")
+                wait(reopened.is_set, "the sockets made again")
+                mock_device.pair("127.0.0.1", port, lambda: wait(lambda: any(k == "code" for k, _ in events), "code")
+                                 or next(v for k, v in events if k == "code")[0])
+
+            events, out = self.run_flow(device)
+        finally:
+            announcer.time = time
+            announcer.Announcer._reopen = reopen
+        self.assertNotIn("error", out)
+        self.assertEqual([k for k, _ in events], ["waiting", "suspended", "code", "paired"])
+        # 45 s skipped, plus however long the watch took to see it.
+        self.assertTrue(44 <= dict(events)["suspended"] < 60)
 
     def test_cancelled(self):
         cancel = threading.Event()

@@ -1877,16 +1877,25 @@ function questionPopup(q) {
 }
 
 function pairingPopup() {
-  const code = S.pairing.code;
+  const code = S.pairing.code, stopped = S.pairing.stopped;
   const status = S.run.running ? S.run.status : S.task && S.task.status;
-  const show = offerPip() && secondary('Show Picture in Picture', () => startPip('pair'), {icon: 'out'});
+  // Its button once it had time to open, or at once on a page with none going (one opened again while pairing waits).
+  const show = (offerPip() || (!pipWanted && !inPip())) &&
+               secondary('Show Picture in Picture', () => startPip('pair'), {icon: 'out'});
+  const away = stopped < 90 ? stopped + ' s' : Math.round(stopped / 60) + ' min';
   return popup({art: 'PairingLogo', title: code ? 'Enter this code in Settings' : 'Waiting for Settings',
     body: code ? [h('div', {class: 'bigcode', 'aria-label': 'Code ' + code.split('').join(' ')}, code.slice(0, 3) + ' ' + code.slice(3)),
                   h('p', {class: 'msg'}, 'It’s in the Picture in Picture too.')]
                : [steps(['Open Settings › Privacy & Security › Developer Mode.', 'Tap Pair with siboot at the bottom.',
                          'Enter your passcode, then the code shown here.']),
                   h('div', {class: 'dotline'}, spinner(), status || 'Waiting'),
-                  show && h('p', {class: 'msg'}, 'The Picture in Picture keeps siboot running while you’re in Settings.')],
+                  // iOS stops a-Shell once its Picture in Picture is closed: Settings then has nothing to show.
+                  stopped ? h('p', {class: 'error'}, 'iOS stopped ' + APP() + ' for ' + away + ' while you were away, so ' +
+                                'Settings couldn’t find siboot. Keep the Picture in Picture open, then open Developer Mode again.')
+                          : show && h('p', {class: 'msg'}, 'The Picture in Picture keeps siboot running while you’re in Settings.'),
+                  notes(['No Pair with siboot? Go back from Developer Mode and open it again.',
+                         'Wi-Fi on, and ' + APP() + ' on in Settings › Privacy & Security › Local Network.',
+                         'Still nothing: restart the iPhone, then pair again.'])],
     actions: [show, secondary('Cancel', () => { stopPip(); act(S.run.running ? 'cancel' : 'cancel_task'); })]});
 }
 

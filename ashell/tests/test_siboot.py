@@ -6,9 +6,11 @@ stood in for. The Rust build's tests, ported, and more.
     python3 -I tests/test_siboot.py"""
 
 import base64
+import contextlib
 import datetime
 import hashlib
 import http.server
+import io
 import json
 import os
 import plistlib
@@ -24,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import helpers  # noqa: E402
 from helpers import identity, macho, make_ipa, scratch  # noqa: E402
-from siboot import app as app_mod, catalog, handoff, http as http_mod, install, sources, state, web  # noqa: E402
+from siboot import app as app_mod, catalog, handoff, http as http_mod, install, main, sources, state, web  # noqa: E402
 from siboot.apple import portal  # noqa: E402
 from siboot.device import services  # noqa: E402
 from siboot.pairing import identity as pairing_identity  # noqa: E402
@@ -630,12 +632,25 @@ class Page(unittest.TestCase):
         self.assertEqual(self.app.snapshot()["choice"]["channel"], "nightly")
         self.assertEqual(self.action(action="choose", build="altstore", channel="nightly"), {"ok": True})
         self.assertEqual(self.app.snapshot()["choice"], {"build": "altstore", "channel": "stable", "version": None})
-        r = self.action(action="install")
-        self.assertTrue(r["ok"])
-        r = self.action(action="install")
-        self.assertEqual(r, {"ok": False, "message": app_mod.BUSY})
-        self.action(action="cancel")
-        self.assertEqual(self.app.snapshot()["run"]["error"], "Install cancelled.")
+        # The install waits at its start, so the second finds siboot busy
+        # however soon the first would fail (no iPhone here; after the other
+        # tests, before the second request).
+        go, first = threading.Event(), self.app.install_run
+
+        def held(c, custom):
+            go.wait(10)
+            return first(c, custom)
+        self.app.install_run = held
+        try:
+            r = self.action(action="install")
+            self.assertTrue(r["ok"])
+            r = self.action(action="install")
+            self.assertEqual(r, {"ok": False, "message": app_mod.BUSY})
+            self.action(action="cancel")
+            self.assertEqual(self.app.snapshot()["run"]["error"], "Install cancelled.")
+        finally:
+            go.set()
+            del self.app.install_run
         for _ in range(100):
             if not self.app.busy():
                 break
@@ -934,6 +949,67 @@ class Tools(unittest.TestCase):
         self.assertEqual(sorted(apps), ["com.example.quick.TEAM123456", "com.example.slow.TEAM123456"])
         self.assertEqual(apps["com.example.quick.TEAM123456"]["expires"], 1893553445)
         self.assertTrue(apps["com.example.quick.TEAM123456"]["by_siboot"])
+
+    def command(self, *argv):
+        """`siboot …` as typed: (its answer, what it printed)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main.main(list(argv))
+        return code, out.getvalue()
+
+    def test_siboot_refresh_without_siboot_running(self):
+        """A Shortcut's `siboot refresh` with no siboot running: refreshed
+        without the page, answered in one line."""
+        try:
+            os.remove(state.path("running"))
+        except OSError:
+            pass
+        self.assertEqual(self.command("refresh"), (0, "Refreshed Quick, Slow.\n"))
+        self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Refreshed Quick.\n"))
+        self.assertEqual(self.command("refresh", "com.not.mine")[0], 1)
+        self.assertEqual(self.command("refresh", "a", "b")[0], 2)
+
+    def test_siboot_refresh_stops_at_a_question(self):
+        """What only the page can answer (here, which team) is cancelled and said."""
+        try:
+            os.remove(state.path("running"))
+        except OSError:
+            pass
+
+        def team(a, apple):
+            a.choose("Which team signs?", "", ["One", "Two"])
+            raise app_mod.Cancelled("Cancelled.")
+
+        self.patch(app_mod.App, "team", team)
+        self.assertEqual(self.command("refresh"), (1, "Can't refresh: Which team signs? needs an answer on siboot's "
+                                                      "page. Type siboot, then refresh from My apps.\n"))
+
+    def test_siboot_refresh_asks_the_running_siboot(self):
+        """With siboot running (another window), that one refreshes; the
+        command follows it to its answer."""
+        siboot = app_mod.App()
+        key = os.urandom(16).hex()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = web.Web(siboot, port, key, lambda: None)
+        server.start()
+        try:
+            main.Running(port, key).save()
+            self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Refreshed Quick.\n"))
+            self.assertEqual(siboot.snapshot()["task"]["result"], "Refreshed Quick.")
+            # Typed in siboot's own window: the same refresh, answered there too.
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                main.refresh_typed(siboot, main.Running(port, key), ["siboot", "refresh"])
+                for _ in range(100):
+                    if out.getvalue():
+                        break
+                    time.sleep(0.05)
+            self.assertIn(out.getvalue(), ("Refreshed Quick, Slow.\n", "Refreshed Slow, Quick.\n"))
+        finally:
+            server.stop()
+            os.remove(state.path("running"))
 
     def test_one_app_without_its_ipa(self):
         os.remove(install.installed()[1].ipa)
