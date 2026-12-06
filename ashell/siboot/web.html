@@ -102,6 +102,7 @@ a { color: var(--accent); text-decoration: none; }
 .brand h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 600; }
 .brand .sub { color: var(--secondary); font-size: 15px; margin-top: -4px; }
 .dotline { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--secondary); }
+.brand .note { color: var(--secondary); font-size: 15px; font-style: italic; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; transition: color .5s; }
 .page-title { text-align: center; font-size: 34px; font-weight: 500; margin: 0; padding-top: 4px; }
 
@@ -1307,7 +1308,14 @@ function myAppsHeader() {
     dot = soon ? dotLine(soon === 1 ? '1 app needs refreshing' : soon + ' apps need refreshing', 'warning')
                : dotLine(mine.length === 1 ? '1 app' : mine.length + ' apps', 'positive');
   }
-  return brand('AppsLogo', 'My apps', dot);
+  return brand('AppsLogo', 'My apps', dot && [dot, refreshShortcut()]);
+}
+
+/** Under the count: a shortcut that runs siboot refresh on a schedule (opens in Shortcuts through iOS). */
+function refreshShortcut() {
+  const url = 'https://www.icloud.com/shortcuts/c4c9b418d575498ab65a0077354e41d0';
+  return h('p', {class: 'note'}, 'You can automate the refresh with ',
+    h('a', {href: url, onclick: e => { e.preventDefault(); openLink(url); }}, 'this shortcut'));
 }
 
 /** An app's own art when it's one of siboot's, its source's icon when it came from one. */
