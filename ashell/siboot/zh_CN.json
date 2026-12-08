@@ -917,5 +917,13 @@
   "No Pair with siboot? Go back from Developer Mode and open it again.": "未看到“与 siboot 配对”？退出开发者模式页面后重新进入。",
   "Wi-Fi on, and %s on in Settings › Privacy & Security › Local Network.": "请开启 Wi-Fi，并允许 %s 使用本地网络。",
   "Still nothing: restart the iPhone, then pair again.": "仍未显示时，重启设备后重试配对。",
-  "iOS stopped %s for %s while you were away, so Settings couldn’t find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "%s 在后台暂停了 %s。请保持画中画开启，再进入开发者模式。"
+  "iOS stopped %s for %s while you were away, so Settings couldn’t find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "%s 在后台暂停了 %s。请保持画中画开启，再进入开发者模式。",
+  "Opening SideStore's certificate": "正在读取 SideStore 的证书",
+  "SideStore's certificate didn't open: neither the password SideStore sent, nor the empty one, nor any of this Apple ID's certificate IDs is its password.": "无法读取 SideStore 的证书：已尝试传入的密码、空密码及当前 Apple 账号的证书标识，均不匹配。",
+  "Wrong password: the .p12's MAC doesn't match it.": "证书密码错误，.p12 完整性校验未通过。",
+  "disk image download failed (%s): %s": "磁盘映像下载失败（%s）：%s",
+  "certs: SideStore's .p12 opened with none of %d passwords (%s)": "证书：已尝试 %d 个密码，仍无法读取 SideStore 的 .p12（%s）",
+  "certs: SideStore's .p12 opened with one of the team's certificate IDs": "证书：已使用当前团队的证书标识读取 SideStore 的 .p12",
+  "%s: empty": "%s：内容为空",
+  "jit: %s came from jsDelivr (%s)": "JIT：已从 jsDelivr 获取 %s（%s）"
 }
