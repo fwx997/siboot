@@ -194,6 +194,12 @@ class FakePortal:
     def __init__(self, cert, refuse_memory=False):
         self.cert, self.refuse_memory = cert, refuse_memory
         self.calls = []
+        self.listed = []
+
+    def certificates(self, team):
+        """listAllDevelopmentCerts' dictionaries."""
+        self.calls.append(("certificates", team))
+        return self.listed
 
     def add_app_id(self, team, identifier, name):
         self.calls.append(("add_app_id", identifier))
@@ -1043,8 +1049,52 @@ class Tools(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(siboot.snapshot()["task"]["result"], "siboot now signs with “SideStore”.")
         self.assertEqual(len(used), 1)
-        with self.assertRaises(p12.P12Error):
+        with self.assertRaises(app_mod.Failure) as e:
             siboot.use_certificate(data, "wrong")
+        self.assertIn("didn't open", str(e.exception))
+
+    def sidestore_answer(self, data, password):
+        """use_certificate as the /certificate link runs it: the popup's
+        message, then the task's result once it's said yes to."""
+        self.fake.certificate_list = lambda team, key=None: [portal.CertSummary("SERIALX", "SideStore", 0, True)]
+        self.fake.certificate_with_key = lambda team, key: portal.Portal.certificate_with_key(self.fake, team, key)
+        self.patch(portal, "signs_with", lambda key: False)
+        self.patch(portal, "use_key", lambda key: None)
+        siboot = app_mod.App()
+        self.assertTrue(siboot.spawn_task("certs", "Checking", lambda a: a.use_certificate(data, password)))
+        q = None
+        for _ in range(100):
+            q = siboot.snapshot()["question"]
+            if q or not siboot.snapshot()["task"]["running"]:
+                break
+            time.sleep(0.05)
+        if q:
+            siboot.answer(q["id"], True)
+        for _ in range(100):
+            if not siboot.snapshot()["task"]["running"]:
+                break
+            time.sleep(0.05)
+        t = siboot.snapshot()["task"]
+        return t["result"] or t["error"]
+
+    def test_sidestores_certificate_kept_from_altsign(self):
+        """SideInstaller #130: SideStore 0.6.4 sends a certificate kept from
+        0.5.x with its machine identifier, while AltSign wrote it with the
+        empty password; the team isn't asked for its certificates then."""
+        data = p12.pkcs12(self.cert.der, self.cert.key, "", "SideStore")
+        self.assertEqual(self.sidestore_answer(data, "3A1F2C4B-MACHINE"), "siboot now signs with “SideStore”.")
+        self.assertNotIn("certificates", [c[0] for c in self.fake.calls])
+
+    def test_sidestores_certificate_with_another_certificates_id(self):
+        """An archive whose password is the machine identifier (or serial)
+        of one of the team's certificates, not the one SideStore sent."""
+        for field, value in (("machineId", "OTHER-MACHINE-ID"), ("serialNumber", "5A3C9F01D2E4B6A8")):
+            self.fake.listed = [{"machineId": "SENT-ID", "serialNumber": "1111"}, {field: value}]
+            data = p12.pkcs12(self.cert.der, self.cert.key, value, "SideStore")
+            self.assertEqual(self.sidestore_answer(data, "SENT-ID"), "siboot now signs with “SideStore”.")
+        self.fake.listed = [{"machineId": "SENT-ID"}]
+        data = p12.pkcs12(self.cert.der, self.cert.key, "nobody's", "SideStore")
+        self.assertIn("didn't open", self.sidestore_answer(data, "SENT-ID"))
 
     def test_pairing_into_apps_and_developer_mode(self):
         self.on_device.append("com.example.feather")

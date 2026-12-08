@@ -124,7 +124,11 @@ tab), with what a-Shell needs:
   popup offers it again.
 - SideStore answers its certificate request by opening siboot's address in
   Safari: the page there says to go back to a-Shell, where siboot asks before
-  it signs with that certificate.
+  it signs with that certificate. SideStore builds on AltSign write it with
+  the empty password, whatever password they send (SideInstaller #130): siboot
+  tries the one sent, then the empty one, then this Apple Account's
+  certificate IDs, and reads the archives OpenSSL 1.x and LibreSSL write
+  (Triple DES and RC2, which a-Shell's `cryptography` lacks).
 - Back from the background, the page says **Reconnecting…** while siboot makes
   its listener again; after an update it reloads by itself.
 
@@ -235,7 +239,9 @@ through another VPN. So while LocalDevVPN isn't on yet, Install gets the app
 first, over whatever VPN is on, then asks to connect LocalDevVPN. siboot keeps
 each download: when GitHub can't be reached, it installs the copy it kept. A
 custom IPA from Files needs no download at all, and the install line itself
-falls back to jsDelivr.
+falls back to jsDelivr. So does JIT's developer disk image, which comes from
+doronz88/DeveloperDiskImage on raw.githubusercontent.com (SideInstaller #179:
+GitHub answered HTTP 504).
 
 ## Building
 
@@ -286,6 +292,16 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.1.1** (December 2026), SideInstaller 2.4.2's fixes for what siboot
+  shares: SideStore's certificate from SideStore builds on AltSign, which
+  write it with the empty password ("Wrong password" before; SideInstaller
+  #130), and JIT's developer disk image from jsDelivr when GitHub doesn't
+  answer (#179); My apps links the Shortcut for `siboot refresh`. Tested
+  against SideInstaller's p12 fixtures (AltSign's, OpenSSL 1.x's 3DES and RC2,
+  SideStore 0.6.4's unencrypted one), OpenSSL's and LibreSSL's reading of
+  them, RFC 2268's RC2 vectors, and a stand-in GitHub answering 504. On a Mac
+  with Python 3.15 and `cryptography` 3.4.8: 132 tests pass, 5 skipped (the
+  Rust oracles and smolpeer, not built here). Not yet run on an iPhone.
 - **2.1.0** (December 2026), from what people reported on Discord:
   `siboot refresh` (and `refresh` typed in siboot's window) for a Shortcut, as
   BariStore's `baristore refresh` does it; pairing that makes its sockets again

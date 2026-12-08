@@ -148,6 +148,82 @@ class Serve(unittest.TestCase):
         self.assertIn("M5000000,1:69", gdb.sent)
 
 
+class FakeReply:
+    def __init__(self, status, body=b""):
+        self.status, self.body = status, body
+
+    @property
+    def ok(self):
+        return 200 <= self.status < 300
+
+    def read(self):
+        return self.body
+
+    def content_length(self):
+        return len(self.body)
+
+
+class FakeMirrors:
+    """raw.githubusercontent.com and jsDelivr, each answering as told."""
+
+    def __init__(self, raw, jsdelivr):
+        self.hosts = {"raw.githubusercontent.com": raw, "cdn.jsdelivr.net": jsdelivr}
+        self.asked = []
+
+    def answer(self, url):
+        self.asked.append(url)
+        reply = self.hosts[url.split("/")[2]]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def get(self, url, timeout=None):
+        return self.answer(url)
+
+    def head(self, url):
+        return self.answer(url)
+
+
+class DiskImageMirrors(unittest.TestCase):
+    """SideInstaller #179: GitHub answered 504, so jsDelivr's copy is used."""
+
+    def setUp(self):
+        self.name = "Test-%s.plist" % uuid.uuid4().hex
+
+    def test_jsdelivr_when_github_fails(self):
+        mirrors = FakeMirrors(raw=FakeReply(504), jsdelivr=FakeReply(200, b"manifest"))
+        self.assertEqual(jit._fetch(mirrors, self.name), b"manifest")
+        self.assertEqual([u.split("/")[2] for u in mirrors.asked], ["raw.githubusercontent.com", "cdn.jsdelivr.net"])
+        self.assertTrue(mirrors.asked[1].startswith("https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@main/"
+                                                    "PersonalizedImages/Xcode_iOS_DDI_Cryptex/"))
+        again = FakeMirrors(raw=FakeReply(504), jsdelivr=FakeReply(504))
+        self.assertEqual(jit._fetch(again, self.name), b"manifest")
+        self.assertEqual(again.asked, [])
+
+    def test_github_first(self):
+        mirrors = FakeMirrors(raw=FakeReply(200, b"from github"), jsdelivr=FakeReply(200, b"from jsdelivr"))
+        self.assertEqual(jit._fetch(mirrors, self.name), b"from github")
+        self.assertEqual(len(mirrors.asked), 1)
+
+    def test_both_fail(self):
+        from siboot import http
+        mirrors = FakeMirrors(raw=FakeReply(504), jsdelivr=http.HttpError("timed out"))
+        with self.assertRaises(jit.JitError) as e:
+            jit._fetch(mirrors, self.name)
+        self.assertIn("raw.githubusercontent.com: HTTP 504", str(e.exception))
+        self.assertIn("cdn.jsdelivr.net: timed out", str(e.exception))
+
+    def test_download_size_from_jsdelivr(self):
+        from unittest import mock
+        names = {key: "%s-%s" % (self.name, i) for i, key in enumerate(jit.PAYLOADS)}
+        mirrors = FakeMirrors(raw=FakeReply(504), jsdelivr=FakeReply(200, b"12345"))
+        with mock.patch.object(jit, "_manifest", lambda client: {}), \
+                mock.patch.object(jit, "cryptex_identity", lambda manifest: {}), \
+                mock.patch.object(jit, "_payload_name", lambda identity, key: names[key]):
+            self.assertEqual(jit.ddi_download_size(mirrors), 5 * len(jit.PAYLOADS))
+        self.assertEqual(len(mirrors.asked), 2 * len(jit.PAYLOADS))
+
+
 def psk_server_context():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.maximum_version = ssl.TLSVersion.TLSv1_2

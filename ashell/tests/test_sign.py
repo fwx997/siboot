@@ -302,6 +302,87 @@ class P12(unittest.TestCase):
         helpers.rmtree(d)
 
 
+class SideStoreP12(unittest.TestCase):
+    """The archives SideStore sends for its certificate, SideInstaller's
+    fixtures (rust-core/testdata/p12): one RSA-2048 key and a self-signed
+    certificate, serial 5A3C9F01D2E4B6A8 (SideInstaller #130)."""
+
+    SERIAL = "5A3C9F01D2E4B6A8"
+    MACHINE_ID = "3A1F2C4B-5D6E-4F70-8192-A3B4C5D6E7F8"
+
+    @staticmethod
+    def fixture(name):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "p12", name), "rb") as f:
+            return f.read()
+
+    def assert_the_key(self, opened):
+        from cryptography.hazmat.primitives import serialization
+        cert, key = opened[0], opened[1]
+        expected = serialization.load_der_private_key(self.fixture("key.pk8"), None)
+        self.assertEqual(key.private_numbers(), expected.private_numbers())
+        self.assertEqual(der.read(der.cert_info(cert).serial)[0].content.hex().upper(), self.SERIAL)
+
+    def test_openssl_1_archive_with_its_password(self):
+        """`openssl pkcs12 -export` with LibreSSL's defaults: RC2-40
+        certificate bag, Triple-DES key bag, SHA-1 MAC (an AltSign build's
+        shape)."""
+        data = self.fixture("openssl.p12")
+        self.assert_the_key(p12.open_p12(data, self.SERIAL))
+        with self.assertRaises(p12.WrongPassword):
+            p12.open_p12(data, "wrong")
+
+    def test_falls_back_on_the_empty_password_for_an_altsign_archive(self):
+        """SideStore 0.6.4 sends a certificate kept from 0.5.x with its
+        machine identifier, but AltSign wrote it with the empty password."""
+        data = self.fixture("altsign.p12")
+        with self.assertRaises(p12.WrongPassword) as e:
+            p12.open_p12(data, self.MACHINE_ID)
+        self.assertIn("MAC", str(e.exception))
+        opened = p12.open_p12_trying(data, [self.MACHINE_ID, ""])
+        self.assert_the_key(opened)
+        self.assertEqual(opened[2], "")
+
+    def test_tries_the_passwords_in_turn_and_reports_the_first_failure(self):
+        data = self.fixture("openssl.p12")
+        opened = p12.open_p12_trying(data, ["wrong", "", self.SERIAL, "unused"])
+        self.assert_the_key(opened)
+        self.assertEqual(opened[2], self.SERIAL)
+        with self.assertRaises(p12.WrongPassword):
+            p12.open_p12_trying(data, ["wrong", "also wrong"])
+        with self.assertRaises(p12.WrongPassword):
+            p12.open_p12_trying(data, [])
+        # Not a wrong password: no use trying the others.
+        with self.assertRaises(p12.P12Error) as e:
+            p12.open_p12_trying(b"not a p12", ["x", ""])
+        self.assertNotIsInstance(e.exception, p12.WrongPassword)
+
+    def test_sidesigns_unencrypted_archive_whatever_the_password(self):
+        """SideStore 0.6.4's own (CodeSignKit's PKCS12Builder): no
+        encryption, no MAC, a plain key bag."""
+        data = self.fixture("sidesign.p12")
+        for password in (self.SERIAL, "", "not it"):
+            self.assert_the_key(p12.open_p12(data, password))
+        self.assertEqual(p12.open_p12_trying(data, ["sent", ""])[2], "sent")
+
+    def test_openssl_reads_the_fixtures_the_same_way(self):
+        """The MAC check agrees with OpenSSL's (or LibreSSL's): the right
+        password passes, a wrong one doesn't."""
+        version = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout
+        # OpenSSL 3 reads RC2 (altsign.p12's certificate bag) only with -legacy.
+        legacy = ["-legacy"] if version.startswith("OpenSSL") and not version.startswith("OpenSSL 1.") else []
+        d = scratch("p12-fixtures")
+        for name, good in (("openssl.p12", self.SERIAL), ("altsign.p12", "")):
+            path = os.path.join(d, name)
+            with open(path, "wb") as f:
+                f.write(self.fixture(name))
+            read = ["openssl", "pkcs12"] + legacy + ["-in", path, "-nodes", "-noout", "-passin"]
+            ok = subprocess.run(read + ["pass:" + good], capture_output=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            bad = subprocess.run(read + ["pass:wrong"], capture_output=True)
+            self.assertNotEqual(bad.returncode, 0)
+        helpers.rmtree(d)
+
+
 class Der(unittest.TestCase):
     def test_encoding_and_apple_root(self):
         self.assertEqual(der.oid("1.2.840.113549.1.1.11"), bytes.fromhex("06092a864886f70d01010b"))

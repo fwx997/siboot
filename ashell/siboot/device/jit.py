@@ -4,7 +4,9 @@ the way StikDebug does it over the same pairing and LocalDevVPN:
 1. The Developer Disk Image: on iOS 26.4+ a cryptex, installed through
    cryptexd (`com.apple.security.cryptexd.remote`) with a Cryptex1 ticket
    Apple's TSS signs for this device. The files come from
-   doronz88/DeveloperDiskImage, as StikDebug downloads them.
+   doronz88/DeveloperDiskImage, as StikDebug downloads them: from
+   raw.githubusercontent.com, or jsDelivr's copy when GitHub doesn't answer
+   (SideInstaller #179, an HTTP 504), as it doesn't where it's blocked.
 2. The app is launched (stopped, when it asks for JIT itself) through
    CoreDevice's app service.
 3. debugserver (`com.apple.internal.dt.remote.debugproxy`, there once the
@@ -25,8 +27,10 @@ from .. import http, state
 from ..log import line as log
 from .xpc import I64, FileTransfer, RemoteXpc
 
-DDI_BASE = ("https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main/PersonalizedImages/"
-            "Xcode_iOS_DDI_Cryptex")
+DDI_PATH = "PersonalizedImages/Xcode_iOS_DDI_Cryptex"
+# Each file is under jsDelivr's 20 MB limit for GitHub files.
+DDI_MIRRORS = ("https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main",
+               "https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@main")
 TSS_URL = "http://gs.apple.com/TSS/controller?action=2"
 CRYPTEXD = "com.apple.security.cryptexd.remote"
 APP_SERVICE = "com.apple.coredevice.appservice"
@@ -51,6 +55,11 @@ SERVED_HOSTS = ("com.kdt.livecontainer",)
 
 class JitError(Exception):
     pass
+
+
+def ddi_urls(name):
+    """Where a disk image file comes from, in the order tried."""
+    return ["%s/%s/%s" % (mirror, DDI_PATH, name) for mirror in DDI_MIRRORS]
 
 
 def _d(v, *path):
@@ -146,12 +155,15 @@ def ddi_download_size(client):
         p = os.path.join(d, name)
         if os.path.exists(p) and os.path.getsize(p) > 0:
             continue
-        try:
-            r = client.head("%s/%s" % (DDI_BASE, name))
-            r.read()
-            total += r.content_length() or 0
-        except http.HttpError:
-            pass
+        for url in ddi_urls(name):
+            try:
+                r = client.head(url)
+                r.read()
+            except http.HttpError:
+                continue
+            if r.ok:
+                total += r.content_length() or 0
+                break
     return total
 
 
@@ -167,14 +179,26 @@ def _fetch(client, name):
             return data
     except OSError:
         pass
-    try:
-        r = client.get("%s/%s" % (DDI_BASE, name), timeout=900)
-        if not r.ok:
-            r.read()
-            raise JitError("disk image download failed: HTTP %d" % r.status)
-        data = r.read()
-    except http.HttpError as e:
-        raise JitError("disk image download failed: %s" % e) from e
+    failed = []
+    for url in ddi_urls(name):
+        host = url.split("/")[2]
+        try:
+            r = client.get(url, timeout=900)
+            if not r.ok:
+                r.read()
+                failed.append("%s: HTTP %d" % (host, r.status))
+                continue
+            data = r.read()
+        except http.HttpError as e:
+            failed.append("%s: %s" % (host, e))
+            continue
+        if data:
+            break
+        failed.append("%s: empty" % host)
+    else:
+        raise JitError("disk image download failed (%s): %s" % (name, "; ".join(failed)))
+    if failed:
+        log("jit: %s came from jsDelivr (%s)" % (name, "; ".join(failed)))
     tmp = path + ".part"
     with open(tmp, "wb") as f:
         f.write(data)
