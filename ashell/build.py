@@ -52,6 +52,7 @@ def build():
     with zipfile.ZipFile(tmp, "w") as z:
         for name, path in files():
             info = zipfile.ZipInfo(name, DATE)
+            info.create_system = 3  # The same Unix attributes on Windows and macOS.
             info.external_attr = 0o644 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, source_bytes(path), compresslevel=9)

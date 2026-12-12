@@ -37,7 +37,9 @@ jobs:
           export SIBOOT_RUST="$PWD/rootshell/target/debug/siboot"
           for test in ashell/tests/test_*.py; do python -I "$test" || exit; done
       - name: Build the compatibility engine
-        run: python ashell/build.py
+        run: |
+          python ashell/build.py
+          git diff --exit-code -- ashell/bin/siboot.zip ashell/install.sh
       - uses: actions/upload-artifact@v4
         with:
           name: siboot-ashell-triple
