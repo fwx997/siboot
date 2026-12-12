@@ -25,7 +25,7 @@ import helpers  # noqa: E402,F401  (a scratch SIBOOT_HOME)
 import mock_pairing_device  # noqa: E402
 from siboot import crypto  # noqa: E402
 from siboot.device import jit, rppairing, session, tls_psk, xpc  # noqa: E402
-from siboot.pairing import identity, tlv8  # noqa: E402
+from siboot.pairing import identity, netinfo, tlv8  # noqa: E402
 
 
 class Xpc(unittest.TestCase):
@@ -419,6 +419,106 @@ class Tunnel(unittest.TestCase):
         d.join(5)
         self.assertFalse(d.verified)
         self.assertIsNone(d.error)
+
+
+# What `ifconfig` shows in a-Shell on an iPhone: Wi-Fi, mobile data (pdp_ip0
+# up, not running), a loopback's utun (LocalDevVPN's), and Airplane Mode with
+# only link-local addresses left.
+LO = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+\tinet6 ::1 prefixlen 128
+"""
+WIFI = """en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet6 fe80::1c2b:3d4e:5f60:7182%en0 prefixlen 64 secured scopeid 0xb
+\tinet 192.168.1.127 netmask 0xffffff00 broadcast 192.168.1.255
+"""
+EN0_OFF = """en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500
+"""
+PDP_V4 = """pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500
+\tinet6 fe80::1c8e:aaaa:bbbb:cccc%pdp_ip0 prefixlen 64 scopeid 0x2
+\tinet 10.98.76.54 --> 10.98.76.54 netmask 0xff000000
+"""
+PDP_V6 = """pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500
+\tinet6 fe80::1c8e:aaaa:bbbb:cccc%pdp_ip0 prefixlen 64 scopeid 0x2
+\tinet6 2607:fb90:1234:5678::1 prefixlen 64 autoconf secured
+"""
+PDP_AIRPLANE = """pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500
+\tinet6 fe80::1c8e:aaaa:bbbb:cccc%pdp_ip0 prefixlen 64 scopeid 0x2
+"""
+PDP_DOWN = """pdp_ip1: flags=8010<POINTOPOINT,MULTICAST> mtu 1500
+\tinet 10.1.1.1 --> 10.1.1.1 netmask 0xff000000
+"""
+VPN = """utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
+\tinet 10.7.0.0 --> 10.7.0.1 netmask 0xffffff00
+"""
+
+
+class MobileData(unittest.TestCase):
+    """Wi-Fi and mobile data read from `ifconfig`, the route check that says
+    which, and a refused dial on mobile data that knocks on no other port."""
+
+    def setUp(self):
+        self.saved = []
+
+    def patch(self, owner, name, value):
+        self.saved.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+    def tearDown(self):
+        for owner, name, value in reversed(self.saved):
+            setattr(owner, name, value)
+
+    def links(self, *parts):
+        return netinfo.links_of("".join(parts))
+
+    def test_links(self):
+        cases = [((LO, WIFI, PDP_V4, VPN), (True, True, False)),     # Wi-Fi and mobile data: Wi-Fi wins
+                 ((LO, EN0_OFF, PDP_V4, VPN), (False, True, True)),  # mobile data alone
+                 ((LO, EN0_OFF, PDP_V6, VPN), (False, True, True)),  # an IPv6-only carrier
+                 ((LO, EN0_OFF, PDP_AIRPLANE, VPN), (False, False, False)),
+                 ((LO, EN0_OFF, PDP_DOWN, VPN), (False, False, False)),
+                 ((LO, WIFI, PDP_AIRPLANE), (True, False, False))]   # Airplane Mode, Wi-Fi on again
+        for parts, (wifi, mobile, mobile_only) in cases:
+            got = self.links(*parts)
+            self.assertEqual((got.known, got.wifi, got.mobile, got.mobile_only), (True, wifi, mobile, mobile_only),
+                             parts)
+        self.assertTrue(self.links(LO, EN0_OFF, PDP_AIRPLANE, VPN).offline)
+        self.assertEqual(self.links(LO, EN0_OFF, PDP_V4).summary(), "Wi-Fi off, mobile data on")
+        nothing = netinfo.links_of("")
+        self.assertEqual((nothing.known, nothing.mobile_only, nothing.offline), (False, False, False))
+
+    def test_route(self):
+        os.environ.pop("SIBOOT_DEVICE", None)
+        now = {"ifconfig": LO + EN0_OFF + PDP_V4 + VPN, "vpn": True}
+        self.patch(netinfo, "run_ifconfig", lambda: (now["ifconfig"], "test"))
+        self.patch(session, "vpn_up", lambda tries=2, quiet=False: now["vpn"])
+        self.assertEqual(session.route(), session.MOBILE_DATA)
+        now["vpn"] = False
+        self.assertEqual(session.route(), session.NO_VPN, "Loopback is asked for first")
+        now.update(ifconfig=LO + EN0_OFF + PDP_AIRPLANE + VPN, vpn=True)
+        self.assertIsNone(session.route(), "in Airplane Mode the loopback alone decides")
+        now["ifconfig"] = LO + WIFI + PDP_V4 + VPN
+        self.assertIsNone(session.route())
+        now["ifconfig"] = ""
+        self.assertIsNone(session.route(), "no ifconfig: the loopback alone decides, as before")
+
+    def test_a_refused_dial_on_mobile_data_knocks_on_no_other_port(self):
+        os.environ.pop("SIBOOT_DEVICE", None)
+        knocked = []
+        self.patch(session, "knock", lambda host, port, answer, connect_timeout=3: knocked.append(port) or session.CLOSED)
+        self.patch(session, "_saved_port", lambda: None)
+        self.patch(netinfo, "run_ifconfig", lambda: (LO + EN0_OFF + PDP_V4 + VPN, "test"))
+        with self.assertRaises(session.RefusedOnMobileData) as raised:
+            session.endpoint()
+        self.assertEqual(knocked, [session.PAIRING_PORT])
+        self.assertIsInstance(raised.exception, session.NoRoute)
+        self.assertIn("Turn on Airplane Mode", str(raised.exception))
+        # On Wi-Fi the other ports are knocked on, as before.
+        self.patch(netinfo, "run_ifconfig", lambda: (LO + WIFI + VPN, "test"))
+        self.patch(session, "knock", lambda host, port, answer, connect_timeout=3: knocked.append(port) or (
+            session.ANSWERED if port == 49160 else session.CLOSED))
+        self.patch(session.state, "write_private", lambda path, text: None)
+        self.assertEqual(session.endpoint(), (session.LOOPBACK, 49160))
 
 
 if __name__ == "__main__":

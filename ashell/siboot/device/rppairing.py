@@ -10,6 +10,9 @@ import socket
 from .. import crypto
 from ..pairing import tlv8
 
+# In a VerifyError when nothing answered at all (session.py tells it apart).
+NO_ANSWER = "is the loopback on?"
+
 WIRE_VERSION = 19
 
 
@@ -102,9 +105,9 @@ class Control:
         try:
             sock = socket.create_connection((host, port), timeout=8)
         except socket.timeout:
-            raise VerifyError("%s:%d did not answer (is LocalDevVPN connected?)" % (host, port))
+            raise VerifyError("%s:%d did not answer (%s)" % (host, port, NO_ANSWER))
         except OSError as e:
-            raise VerifyError("%s:%d: %s (is LocalDevVPN connected?)" % (host, port, e.strerror or e))
+            raise VerifyError("%s:%d: %s (%s)" % (host, port, e.strerror or e, NO_ANSWER))
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(30)
         c = cls(sock)

@@ -26,10 +26,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import helpers  # noqa: E402
 from helpers import identity, macho, make_ipa, scratch  # noqa: E402
-from siboot import app as app_mod, catalog, handoff, http as http_mod, install, main, sources, state, web  # noqa: E402
+from siboot import app as app_mod, catalog, handoff, http as http_mod, install, main, mobiledata, sources, state, web  # noqa: E402
 from siboot.apple import portal  # noqa: E402
-from siboot.device import services  # noqa: E402
-from siboot.pairing import identity as pairing_identity  # noqa: E402
+from siboot.device import jit, services  # noqa: E402
+from siboot.pairing import identity as pairing_identity, netinfo  # noqa: E402
 from siboot.sign import bundle, p12  # noqa: E402
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: E402
@@ -667,6 +667,26 @@ class Page(unittest.TestCase):
         with open(os.path.join(state.exports(), "rp_pairing_file.plist"), "rb") as f:
             self.assertEqual(f.read(), b"<plist/>")
 
+    def test_loopback_actions(self):
+        """Turn on Loopback's buttons: WireGuard's App Store page opens (no
+        other app's link does), Loopback.conf is saved in Files, and Check
+        again answers (a stand-in iPhone here: on)."""
+        opened = []
+        self.app.open_app = lambda url: opened.append(url) or True
+        try:
+            link = self.app.snapshot()["loopback"]["wireguard_store"]
+            self.assertEqual(self.action(action="open_url", url=link), {"ok": True})
+            self.assertEqual(self.action(action="open_url", url="sing-box://import-remote-profile?url=x")["ok"], False)
+            self.assertEqual(opened, [link])
+        finally:
+            del self.app.open_app
+        saved = self.action(action="save_wireguard")
+        self.assertTrue(saved["ok"])
+        self.assertTrue(saved["message"].endswith("› siboot › Loopback.conf"), saved)
+        with open(os.path.join(state.exports(), "Loopback.conf"), encoding="utf-8") as f:
+            self.assertIn("Endpoint = 127.0.0.1:51820", f.read())
+        self.assertEqual(self.action(action="check", now=True), {"ok": True, "on": True, "message": ""})
+
     def test_an_ipa_from_files(self):
         url = "/%s/api/upload" % self.key
         o = {"Origin": "http://127.0.0.1:%d" % self.port, "Content-Type": "application/octet-stream"}
@@ -764,24 +784,46 @@ class Run(unittest.TestCase):
                          [("com.SideStore.SideStore.TEAM123456", "sidestore", self.ipa, "SERIAL")])
         self.assertFalse(siboot.busy())
 
-    def test_where_github_is_blocked_the_ipa_comes_first(self):
+    def loopback_off(self):
+        """Loopback off until the stand-in user turns it on (`on`)."""
         routes = iter([app_mod.session_mod.NO_VPN, None])
         self.patch(app_mod.session_mod, "route", lambda: next(routes))
+        loopback = {"on": False}
+        self.patch(app_mod.session_mod, "vpn_up", lambda tries=2, quiet=False: loopback["on"])
+        return loopback
+
+    def test_where_github_is_blocked_the_ipa_comes_first(self):
+        """Loopback off: the IPA is got first, then Turn on Loopback shows
+        until it answers, and closes by itself."""
+        loopback = self.loopback_off()
         siboot = app_mod.App()
         siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
         siboot.start_install()
-        self.wait(siboot, lambda s: s["question"], "Connect LocalDevVPN")
+        self.wait(siboot, lambda s: s["question"] and s["question"].get("waiting"), "Turn on Loopback")
         s = siboot.snapshot()
-        self.assertEqual((s["question"]["kind"], s["question"]["title"]), ("guide", "Connect LocalDevVPN"))
+        self.assertEqual((s["question"]["kind"], s["question"]["title"], s["question"]["waiting"]),
+                         ("loopback", "Turn on Loopback", app_mod.WAITING_LOOPBACK))
         steps = {x["key"]: x["state"] for x in s["run"]["steps"]}
         self.assertEqual((steps["network"], steps["download"]), ("waiting", "done"))
-        siboot.answer(s["question"]["id"], True)
+        self.assertEqual(s["loopback"]["wireguard_store"], "https://apps.apple.com/app/id1441195209")
+        self.assertNotIn("import", s["loopback"])
+        self.assertEqual(s["loopback"]["conf"], "Loopback.conf")
+        loopback["on"] = True
         self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
         self.assertEqual(siboot.snapshot()["run"]["error"], "")
 
-    def test_a_download_that_breaks_before_localdevvpn_is_tried_again(self):
-        routes = iter([app_mod.session_mod.NO_VPN, None])
-        self.patch(app_mod.session_mod, "route", lambda: next(routes))
+    def test_turn_on_loopback_cancelled(self):
+        self.loopback_off()
+        siboot = app_mod.App()
+        siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
+        siboot.start_install()
+        self.wait(siboot, lambda s: s["question"], "Turn on Loopback")
+        siboot.answer(siboot.snapshot()["question"]["id"], None)
+        self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
+        self.assertEqual(siboot.snapshot()["run"]["error"], "Install cancelled.")
+
+    def test_a_download_that_breaks_before_loopback_is_tried_again(self):
+        loopback = self.loopback_off()
         tries = []
 
         def download(build, channel, release, dest, progress):
@@ -794,10 +836,10 @@ class Run(unittest.TestCase):
         siboot = app_mod.App()
         siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
         siboot.start_install()
-        self.wait(siboot, lambda s: s["question"], "Connect LocalDevVPN")
+        self.wait(siboot, lambda s: s["question"], "Turn on Loopback")
         s = siboot.snapshot()
         self.assertEqual({x["key"]: x["state"] for x in s["run"]["steps"]}["download"], "pending")
-        siboot.answer(s["question"]["id"], True)
+        loopback["on"] = True
         self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
         self.assertEqual((siboot.snapshot()["run"]["error"], len(tries)), ("", 2))
 
@@ -1119,6 +1161,312 @@ class Tools(unittest.TestCase):
                                                 [services.SHOW_DEVELOPER_MODE]))
         t = self.task(siboot, "jit", lambda a: a.load_jit_apps())
         self.assertEqual(siboot.snapshot()["jit_apps"], [])
+
+
+# ---------------------------------------------------------------- Mobile Data Mode
+
+NETWORKS = {
+    # en0 and pdp_ip0 as a-Shell's ifconfig shows them.
+    "wifi": "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+            "\tinet 192.168.1.127 netmask 0xffffff00 broadcast 192.168.1.255\n",
+    "mobile": "en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500\n"
+              "pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500\n"
+              "\tinet 10.98.76.54 --> 10.98.76.54 netmask 0xff000000\n",
+    "airplane": "en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500\n"
+                "pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500\n"
+                "\tinet6 fe80::1c8e:aaaa:bbbb:cccc%pdp_ip0 prefixlen 64 scopeid 0x2\n",
+}
+# The loopback's tunnel: LocalDevVPN's, another loopback app's, WireGuard's with Loopback.conf.
+VPN_IFACE = "utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n\tinet 10.7.0.0 --> 10.7.0.1 netmask 0xffffff00\n"
+OTHER_IFACE = "utun5: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 4064\n\tinet 10.7.0.2 --> 10.7.0.2 netmask 0xffffff00\n"
+WIREGUARD_IFACE = "utun5: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.7.0.10 --> 10.7.0.10 netmask 0xffffff00\n"
+
+
+class MobileDataMode(unittest.TestCase):
+    """SideInstaller's Mobile Data Mode (beta) in siboot: on mobile data alone
+    what the user starts offers it, has Airplane Mode turned on for the
+    tunnel and off for the internet, and keeps the tunnel. The iPhone's
+    network is ifconfig's text, which the stand-in user changes as each
+    popup says; the iPhone refuses a dial while it is on mobile data."""
+
+    def setUp(self):
+        self.saved = []
+        self.env = os.environ.pop("SIBOOT_DEVICE", None)
+        self.net = {"now": "mobile", "vpn": VPN_IFACE, "up": True}
+        self.patch(netinfo, "run_ifconfig", lambda: (NETWORKS[self.net["now"]] + self.net["vpn"], "test"))
+        self.patch(app_mod.session_mod, "vpn_up", lambda tries=2, quiet=False: self.net["up"])
+        self.patch(mobiledata, "internet", lambda timeout=2: True)
+        self.logged = []
+        self.patch(mobiledata, "log", self.logged.append)
+        self.dials = []
+        test = self
+
+        class Dialled:
+            udid, properties, services = "00008140-TEST", {}, {}
+
+            def __init__(self, rec, cancelled=None):
+                test.dials.append(test.net["now"])
+                if test.net["now"] == "mobile":
+                    raise app_mod.session_mod.RefusedOnMobileData("refused on mobile data")
+                self.alive = True
+
+            def close(self):
+                self.alive = False
+
+            def discover(self):
+                self.services = {jit.DEBUG_PROXY: 1}
+
+        self.patch(app_mod.session_mod, "Session", Dialled)
+
+        def developer_mode(s):
+            if not s.alive:
+                raise OSError("the tunnel closed")
+            return True
+
+        self.patch(services, "developer_mode", developer_mode)
+        self.patch(services, "device_values", lambda s: {})
+        self.rec = record()
+        self.patch(app_mod.flow, "load_record", lambda: self.rec)
+        # The install's other steps, stood in for as Run does.
+        self.ipa = os.path.join(scratch("mobile"), "SideStore.ipa")
+        with open(self.ipa, "wb") as f:
+            f.write(ipa_bytes("com.SideStore.SideStore"))
+        self.patch(app_mod.App, "apple", lambda a: (None, None))
+        self.patch(app_mod.App, "team", lambda a, apple: portal.Team("TEAM123456", "Test", "", True))
+        self.patch(app_mod.App, "sign_in_handoff", lambda a, apple, team, cert: None)
+        self.patch(catalog, "latest", lambda build, channel, ios: catalog.Release("0.6.2", "https://x", "v0.6.2"))
+        self.patch(catalog, "download", lambda build, channel, release, dest, progress: self.ipa)
+        self.patch(install, "shared", lambda ctx: install.Shared(portal.DevCert(b"der", None, "SERIAL", "MID"), []))
+        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec: install.Prepared(
+            ipa=ipa, source=ipa, bundle_id="com.SideStore.SideStore.TEAM123456", original_id="com.SideStore.SideStore",
+            name="SideStore", version="0.6.2", build=catalog.SIDESTORE, expires=1900000000, cert_serial="SERIAL",
+            info={}, executable="Payload/A.app/A", sidestore_executable=None))
+        self.installed_on = []
+        self.patch(install, "install", lambda session, prepared, status: self.installed_on.append(self.net["now"]))
+        self.patch(handoff, "hand_over", lambda *a: handoff.Handed())
+        install.save([])
+
+    def patch(self, owner, name, value):
+        self.saved.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+    def tearDown(self):
+        # Back on Wi-Fi, a note's watcher ends before the stand-ins go.
+        self.net["now"] = "wifi"
+        for _ in range(60):
+            if not any(t.name == "mobile-note" for t in threading.enumerate()):
+                break
+            time.sleep(0.05)
+        for owner, name, value in reversed(self.saved):
+            setattr(owner, name, value)
+        if self.env is not None:
+            os.environ["SIBOOT_DEVICE"] = self.env
+
+    def drive(self, siboot, done, offer=True):
+        """The user: answers the offer, and turns Airplane Mode on or off as
+        each popup says. The popups' stages, in order."""
+        seen = []
+        for _ in range(400):
+            s = siboot.snapshot()
+            q = s["question"]
+            if q and q["kind"] == "mobile" and (not seen or seen[-1][0] != q["id"]):
+                seen.append((q["id"], q["stage"], q["message"], q["steps"]))
+                if q["stage"] == "offer":
+                    siboot.answer(q["id"], offer)
+                elif q["stage"] == "airplane_on":
+                    self.net["now"] = "airplane"
+                elif q["stage"] == "airplane_off":
+                    self.net["now"] = "mobile"
+            if done(s):
+                self.seen = seen
+                return [x[1] for x in seen]
+            time.sleep(0.05)
+        self.fail("timed out; popups so far: %s" % seen)
+
+    def install(self, offer=True):
+        siboot = app_mod.App()
+        siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
+        siboot.start_install()
+        stages = self.drive(siboot, lambda s: not s["run"]["running"] and not siboot.busy(), offer)
+        return siboot, stages
+
+    def task(self, siboot, job, offer=True, quiet=False):
+        self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", job, quiet=quiet))
+        return self.drive(siboot, lambda s: not siboot.busy(), offer)
+
+    def test_an_install_on_mobile_data(self):
+        siboot, stages = self.install()
+        snap = siboot.snapshot()
+        self.assertEqual(snap["run"]["error"], "")
+        self.assertEqual([x["state"] for x in snap["run"]["steps"]], ["done"] * 8)
+        self.assertEqual(stages, ["offer", "airplane_on", "airplane_off"])
+        self.assertEqual(self.dials, ["airplane"], "one tunnel, opened in Airplane Mode")
+        self.assertEqual(self.installed_on, ["mobile"], "installed through it once mobile data was back")
+        self.assertEqual(snap["mobile"], {"on": True, "connecting": False, "note": False})
+        self.assertTrue(snap["device"]["vpn"])
+        self.assertIn("Mobile Data Mode: accepted for Install.", self.logged)
+        self.assertIn("Mobile Data Mode: asking for Airplane Mode off, for sign-in, download and signing.", self.logged)
+        self.assertTrue(any(l.startswith("Mobile Data Mode: Install ended after ") and
+                            "1 tunnel(s) opened in Airplane Mode, Airplane Mode asked for 2 time(s)." in l
+                            for l in self.logged), self.logged)
+
+    def test_through_another_loopback(self):
+        """A loopback app siboot can't name may keep running in Airplane Mode:
+        the popup says to keep Loopback on."""
+        self.net["vpn"] = OTHER_IFACE
+        siboot, stages = self.install()
+        self.assertEqual(siboot.snapshot()["run"]["error"], "")
+        self.assertEqual(stages, ["offer", "airplane_on", "airplane_off"])
+        self.assertIn("Tap Airplane Mode to turn it on. Leave Wi-Fi off and Loopback on.", self.seen[1][3])
+        self.assertIsNone(siboot.snapshot()["device"]["via"])
+
+    def test_not_through_wireguard(self):
+        """WireGuard stops in Airplane Mode: Mobile Data Mode isn't offered,
+        and the install says to join Wi-Fi."""
+        self.net["vpn"] = WIREGUARD_IFACE
+        siboot, stages = self.install()
+        run = siboot.snapshot()["run"]
+        self.assertEqual(stages, [])
+        self.assertEqual(run["error"], app_mod.session_mod.MOBILE_DATA_WIREGUARD)
+        self.assertEqual(run["guide"]["title"], "Join Wi-Fi")
+        self.assertEqual(self.dials, [])
+        # A tool started by a tap: not offered either; the route check says why.
+        self.task(siboot, lambda a: a.device())
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.MOBILE_DATA_WIREGUARD)
+        self.assertIn("Mobile Data Mode: not offered for Reading the iPhone: WireGuard stops in Airplane Mode.",
+                      self.logged)
+
+    def test_what_you_start_asks_for_loopback(self):
+        """Loopback off: a tool started by a tap shows Turn on Loopback, and
+        goes on once it's on; a page's own load doesn't ask."""
+        self.net.update(now="wifi", up=False)
+        siboot = app_mod.App()
+        self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device(), quiet=True))
+        for _ in range(200):
+            if not siboot.busy():
+                break
+            time.sleep(0.05)
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.NO_VPN)
+        self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device()))
+        for _ in range(200):
+            q = siboot.snapshot()["question"]
+            if q:
+                break
+            time.sleep(0.05)
+        self.assertEqual((q["kind"], q["title"]), ("loopback", "Turn on Loopback"))
+        self.net["up"] = True
+        for _ in range(200):
+            if not siboot.busy():
+                break
+            time.sleep(0.05)
+        self.assertEqual(siboot.snapshot()["task"]["error"], "")
+        self.assertEqual(self.dials, ["wifi"])
+
+    def test_use_wifi_instead(self):
+        siboot, stages = self.install(offer=False)
+        run = siboot.snapshot()["run"]
+        self.assertEqual(stages, ["offer"])
+        self.assertEqual(run["error"], "Install cancelled.")
+        self.assertEqual({x["key"]: x["state"] for x in run["steps"]}["connect"], "pending")
+        self.assertEqual(self.dials, [])
+        self.assertFalse(siboot.snapshot()["mobile"]["on"])
+
+    def test_on_wifi_nothing_is_asked(self):
+        self.net["now"] = "wifi"
+        siboot, stages = self.install()
+        self.assertEqual((stages, self.dials, siboot.snapshot()["run"]["error"]), ([], ["wifi"], ""))
+
+    def test_a_tool_keeps_the_tunnel_and_says_airplane_mode_can_go_off(self):
+        siboot = app_mod.App()
+        self.assertEqual(self.task(siboot, lambda a: a.device_for_tool() and "read"), ["offer", "airplane_on"])
+        self.assertEqual(siboot.snapshot()["task"]["result"], "read")
+        self.assertTrue(siboot.snapshot()["mobile"]["note"], "ended in Airplane Mode")
+        # Another task, Airplane Mode still on: the kept tunnel, nothing asked.
+        self.assertEqual(self.task(siboot, lambda a: a.device_for_tool() and "again"), [])
+        self.assertEqual(self.dials, ["airplane"])
+        # Online again, the note goes by itself.
+        self.net["now"] = "mobile"
+        for _ in range(60):
+            if not siboot.snapshot()["mobile"]["note"]:
+                break
+            time.sleep(0.05)
+        self.assertFalse(siboot.snapshot()["mobile"]["note"])
+        # The tunnel closed: the next task asks again, and says why.
+        siboot.session.alive = False
+        self.assertEqual(self.task(siboot, lambda a: a.device_for_tool() and "new"), ["offer", "airplane_on"])
+        self.assertEqual(self.seen[-1][2], "The connection siboot kept has closed, so it needs a new one.")
+        self.assertEqual(self.dials, ["airplane", "airplane"])
+
+    def test_airplane_mode_off_before_apple(self):
+        siboot = app_mod.App()
+        self.task(siboot, lambda a: a.device_for_tool() and "read")
+        self.assertEqual(self.net["now"], "airplane")
+        # siboot's own apple(), with a sign-in whose token is still fresh.
+        self.patch(app_mod.App, "apple", next(v for o, n, v in self.saved if o is app_mod.App and n == "apple"))
+        siboot.apple_pair = (None, type("Fresh", (), {"token_fresh": lambda self: True})())
+        self.assertEqual(self.task(siboot, lambda a: a.apple() and "signed in"), ["airplane_off"])
+        self.assertEqual((self.net["now"], siboot.snapshot()["task"]["result"]), ("mobile", "signed in"))
+        self.assertIn("Mobile Data Mode: asking for Airplane Mode off, for sign-in.", self.logged)
+
+    def test_a_pages_own_load_isnt_run_on_mobile_data(self):
+        siboot = app_mod.App()
+        reply = web.action(siboot, {"action": "apps", "auto": True}, None)
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual(self.drive(siboot, lambda s: not siboot.busy()), [])
+        self.assertIsNone(siboot.snapshot()["task"], "no error box for a load that wasn't a tap")
+        self.assertEqual(self.dials, [])
+        # A tap on Load apps is asked.
+        self.patch(services, "installed_apps", lambda s: [])
+        self.patch(services, "profiles", lambda s: [])
+        self.assertEqual(web.action(siboot, {"action": "apps"}, None), {"ok": True})
+        self.assertEqual(self.drive(siboot, lambda s: not siboot.busy()), ["offer", "airplane_on"])
+        self.assertEqual(siboot.snapshot()["apps"], [])
+
+    def test_siboot_refresh_without_the_page(self):
+        siboot = app_mod.App()
+        siboot.headless = True
+        self.assertEqual(self.task(siboot, lambda a: a.device_for_tool()), [])
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.MOBILE_DATA)
+
+    def test_pairing_needs_wifi(self):
+        siboot = app_mod.App()
+        self.assertTrue(siboot.spawn_task("pairing", "Pairing", lambda a: a.pair_again()))
+        self.assertEqual(self.drive(siboot, lambda s: not siboot.busy()), [])
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.PAIRING_NEEDS_WIFI)
+
+    def test_a_dial_refused_as_mobile_data_came_back_asks_again(self):
+        siboot = app_mod.App()
+        turned = {"n": 0}
+
+        def poll_then_off():
+            # The first time Airplane Mode is on, mobile data is back before the dial.
+            turned["n"] += 1
+            return "mobile" if turned["n"] == 1 else "airplane"
+
+        dial = app_mod.session_mod.Session
+
+        def flaky(rec, cancelled=None):
+            if self.net["now"] == "airplane" and poll_then_off() == "mobile":
+                self.net["now"] = "mobile"
+            return dial(rec, cancelled)
+
+        self.patch(app_mod.session_mod, "Session", flaky)
+        self.assertEqual(self.task(siboot, lambda a: a.device_for_tool() and "read"),
+                         ["offer", "airplane_on", "airplane_on"])
+        self.assertEqual(self.dials, ["mobile", "airplane"])
+        self.assertEqual(siboot.snapshot()["task"]["result"], "read")
+
+    def test_jit_asks_rsd_again_through_the_kept_tunnel(self):
+        siboot = app_mod.App()
+        self.task(siboot, lambda a: a.device_for_tool() and "read")
+        s = siboot.session
+        self.assertIs(siboot.services_again(s), s)
+        self.assertEqual(self.dials, ["airplane"], "no new tunnel")
+        # Not in Mobile Data Mode: a new session, as before.
+        siboot.mobile.on = False
+        self.net["now"] = "wifi"
+        self.assertIsNot(siboot.services_again(s), s)
+        self.assertEqual(self.dials, ["airplane", "wifi"])
 
 
 if __name__ == "__main__":

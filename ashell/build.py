@@ -38,6 +38,14 @@ def version():
         return re.search(r'^VERSION = "([^"]+)"', f.read(), re.M).group(1)
 
 
+def source_bytes(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if path.endswith((".py", ".html", ".json")):
+        return data.replace(b"\r\n", b"\n")
+    return data
+
+
 def build():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     tmp = OUT + ".tmp"
@@ -46,8 +54,7 @@ def build():
             info = zipfile.ZipInfo(name, DATE)
             info.external_attr = 0o644 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
-            with open(path, "rb") as f:
-                z.writestr(info, f.read(), compresslevel=9)
+            z.writestr(info, source_bytes(path), compresslevel=9)
     os.replace(tmp, OUT)
     with open(OUT, "rb") as f:
         data = f.read()
@@ -61,7 +68,7 @@ def stamp(sha, v):
     text, m = re.subn(r"^VERSION=\S+$", "VERSION=" + v, text, flags=re.M)
     if n != 1 or m != 1:
         sys.exit("install.sh has no SHA256= or VERSION= line")
-    with open(INSTALL, "w", encoding="utf-8") as f:
+    with open(INSTALL, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 

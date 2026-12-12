@@ -70,8 +70,8 @@ def checklist(app=None):
     if os.environ.get("SIBOOT_TRIPLE") == "1":
         return ["开始前请确认：", "", "1. 已开启开发者模式",
                 "   设置 › 隐私与安全性", "   首次配对时才可能出现此选项",
-                "2. 已连接 LocalDevVPN", "   首次配对：Wi-Fi 或另一台手机的热点",
-                "   配对之后：Wi-Fi 或蜂窝网络", "3. 已允许本地网络权限",
+                "2. 已连接回环 VPN", "   首次配对：Wi-Fi 或另一台手机的热点",
+                "   蜂窝网络：LocalDevVPN", "3. 已允许本地网络权限",
                 "   在 %s 请求时点允许" % app, "4. 操作期间保持 %s 打开" % app,
                 "   配对时保留验证码画中画，", "   以便切换到系统设置后继续运行。"]
     keep = textwrap.wrap("Keep %s open while siboot works. While you pair, a Picture in Picture keeps "
@@ -82,9 +82,9 @@ def checklist(app=None):
             "   Settings › Privacy & Security",
             "   (not there? it shows once",
             "   siboot starts pairing)",
-            "2. LocalDevVPN: Connect",
+            "2. Loopback VPN: Connect",
             "   First pairing: Wi-Fi/hotspot",
-            "   Then: Wi-Fi or cellular",
+            "   Cellular: LocalDevVPN",
             "3. Local Network: Allow",
             "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
 
@@ -352,14 +352,28 @@ def refresh_there(running, only):
     return follow(lambda: running.ask("api/state", timeout=8), lambda q: show_page(running.url()))
 
 
+def loopback(on):
+    """siboot's WireGuard server (device/wireguard.py) while siboot runs: on
+    with siboot, off as it quits or updates, so the next build can take the
+    port. Not with a stand-in iPhone (SIBOOT_DEVICE: tests)."""
+    from .device import session, wireguard
+    if not on:
+        wireguard.stop()
+    elif not session.override_endpoint():
+        wireguard.start()
+
+
 def refresh_here(only):
     """`siboot refresh` with no siboot running: refreshed in this window,
     without the page. A question it asks (a sign-in, a team) needs the
-    page: it's answered with Cancel, and said."""
+    page: it's answered with Cancel, and said. Mobile Data Mode isn't
+    offered (`headless`): on mobile data alone, it says so."""
     from . import app as app_mod
     log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
     held.start()
+    loopback(True)
     app = app_mod.App()
+    app.headless = True
     try:
         app.spawn_task("apps", "Refreshing", lambda x: x.refresh(only))
 
@@ -370,6 +384,7 @@ def refresh_here(only):
         return follow(app.snapshot, cancel)
     finally:
         app.drop_session()
+        loopback(False)
         held.stop()
 
 
@@ -411,6 +426,7 @@ def serve(saved, restarted, kept):
     port = free_port(saved.port if saved else None)
     running = Running(port, saved.key if saved else os.urandom(16).hex())
     held.start()
+    loopback(True)
     app = app_mod.App()
     events = queue.Queue()
     app.on_updated = lambda: events.put("updated")
@@ -418,6 +434,7 @@ def serve(saved, restarted, kept):
     try:
         server.start()
     except OSError as e:
+        loopback(False)
         say("siboot can't serve its page on port %d: %s" % (port, e))
         return 1
     running.save()
@@ -468,6 +485,7 @@ def serve(saved, restarted, kept):
         event = "quit"
     server.stop()
     app.drop_session()
+    loopback(False)
     held.stop()
     if event == "updated":
         say(style(GREEN, "✓") + " siboot updated; starting it.")

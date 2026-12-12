@@ -19,13 +19,15 @@ Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 ## Running it
 
 Needs iOS 27 or later, Wi-Fi, and, from the App Store, a-Shell (or a-Shell
-mini, much smaller) and
-[LocalDevVPN](https://apps.apple.com/app/id6755608044). Before the first run:
+mini, much smaller) and [WireGuard](https://apps.apple.com/app/id1441195209)
+for siboot's [Loopback](#loopback-wireguard). Before the first run:
 
 1. **Developer Mode: On** (Settings › Privacy & Security › Developer Mode, then
    Restart). Not listed? It shows once siboot is waiting to pair, so turn it on
    then; the iPhone restarts, and the next run keeps the pairing.
-2. **LocalDevVPN:** on Wi-Fi, open it and tap **Connect**.
+2. **Loopback:** on Wi-Fi, turn it on in WireGuard. siboot shows how when
+   it's off (Settings › iPhone › **Set up Loopback** too). LocalDevVPN, taken
+   down from the App Store, still works where it's installed.
 3. **Local Network:** tap **Allow** when a-Shell asks. siboot asks before the
    first pairing; turned down, it's under Settings › Privacy & Security › Local
    Network › a-Shell.
@@ -85,7 +87,7 @@ A free Apple Account's apps last 7 days. `siboot refresh` renews every app
 siboot installed, keeping its data, so a Shortcut can do it. In the Shortcuts
 app:
 
-1. **Connect LocalDevVPN** (LocalDevVPN).
+1. **Set VPN**: Connect, Loopback (WireGuard's tunnel).
 2. **Wait**: 3 seconds.
 3. **Execute Command** (a-Shell): `siboot refresh`; under Show More, **Open the
    app to execute the commands?**: **Yes** (in the background, a-Shell's
@@ -93,7 +95,8 @@ app:
 
 a-Shell comes to the front and siboot answers in one line, "Refreshed
 SideStore, LiveContainer.", or why not: keep a-Shell in front until then. A
-refresh needs what an install needs (Wi-Fi, LocalDevVPN, the pairing). Most
+refresh needs what an install needs (Wi-Fi, Loopback, the pairing; Mobile
+Data Mode needs the page, so on mobile data alone it says to join Wi-Fi). Most
 apps get a new profile in seconds; one signed with another certificate is
 signed and installed again. What only you can answer (a sign-in Apple asks for
 again, which team signs) stops it, and it says so: open siboot and refresh
@@ -231,12 +234,71 @@ stopped, with the Picture in Picture's button. It also lists what to check when
 the entry doesn't show: Developer Mode's page opened again, Wi-Fi, a-Shell's
 Local Network access, and a restart.
 
+### Loopback: WireGuard
+
+siboot reaches the iPhone it runs on through a VPN that hands every connection
+for 10.7.0.1 back to the iPhone, source and destination swapped: its pairing
+service, its device tunnel and lockdownd take them as they take a computer's.
+LocalDevVPN did that until it was taken down from the App Store (December
+2026), and sing-box MT is going too, so it's WireGuard now. WireGuard can't hand
+packets back by itself, so siboot answers it: while siboot runs, it's the
+WireGuard server at 127.0.0.1:51820
+([`siboot/device/wireguard.py`](siboot/device/wireguard.py)), and sends each
+IPv4 packet for 10.7.0.1 back with the addresses swapped, as SideStore's
+em_proxy does, with em_proxy's keys (SideStore's own WireGuard tunnel,
+SideStore.conf, works too). **Save Loopback.conf** puts the tunnel in Files
+(On My iPhone › a-Shell › siboot); in WireGuard, tap +, then Create from file
+or archive, and pick it. [sideinstaller.net/loopback](https://sideinstaller.net/loopback)
+has the same file. It works only while siboot runs, and WireGuard stops in
+Airplane Mode. While another app holds the port (SideStore or SideInstaller,
+in the background), siboot can't answer, and says to close that app.
+
+siboot checks Loopback by connecting to 10.7.0.1 at a port it listens on
+itself: the connection reaches it only through the loopback. When it's off,
+Install and what you start show **Turn on Loopback**, and carry on by
+themselves once it answers.
+
+### Mobile Data Mode (beta)
+
+SideInstaller 2.3.0's Mobile Data Mode, the same way. On mobile data without
+Wi-Fi, iOS refuses every new connection the loopback carries to the iPhone's
+pairing service, on every port; in Airplane Mode it takes them, and a tunnel
+opened then keeps working once mobile data is back (SideInstaller's notes:
+iPhone 16, iOS 27.2.1). a-Shell's `ifconfig` tells Wi-Fi (`en0` with an IPv4
+address) from mobile data (a `pdp_ip` interface that is up with an IPv4
+address or a global IPv6 one).
+
+So when what you start (an install, a refresh, a tool) needs a new tunnel on
+mobile data alone, siboot asks whether to try Mobile Data Mode or use Wi-Fi,
+the stable way. Tried, a popup walks you through Control Center to turn
+Airplane Mode on (it carries on by itself once mobile data is gone and
+Loopback still answers, and says so when it dropped), siboot opens
+the tunnel, and another popup has Airplane Mode turned off before the sign-in,
+the download, Apple's signing or JIT's disk image. Every device service goes
+through that one tunnel on siboot's own TCP stack, and siboot keeps it while it
+answers, as it does on Wi-Fi; JIT asks RSD for debugserver through it once the
+disk image is on, instead of opening another. A task that ends in Airplane
+Mode says it can go off. A refused dial on mobile data no longer searches the
+other ports for 90 seconds.
+
+It needs a loopback that keeps running in Airplane Mode: LocalDevVPN, where
+it's still installed. WireGuard stops there, so through WireGuard it isn't
+offered: on mobile data alone, siboot says to join Wi-Fi.
+
+What it doesn't cover: pairing (siboot shows itself to Settings at the Wi-Fi
+address, so pairing needs Wi-Fi once), a tool's list read as its page opens
+(skipped on mobile data alone until you tap), and `siboot refresh` with no
+siboot running (no page to answer on). Every step is logged under "Mobile Data
+Mode:". Like SideInstaller's, it hasn't been tried feature by feature on an
+iPhone yet: whether a kept tunnel lasts through a sign-in with a code, and
+whether `pdp_ip`'s IPv6 addresses linger in Airplane Mode, are unknowns.
+
 ### Where GitHub is blocked
 
 iOS runs one VPN at a time, and from the first step on it has to be
-LocalDevVPN. Where GitHub is blocked (mainland China, Iran), it's reached only
-through another VPN. So while LocalDevVPN isn't on yet, Install gets the app
-first, over whatever VPN is on, then asks to connect LocalDevVPN. siboot keeps
+Loopback. Where GitHub is blocked (mainland China, Iran), it's reached only
+through another VPN. So while Loopback isn't on yet, Install gets the app
+first, over whatever VPN is on, then asks to turn on Loopback. siboot keeps
 each download: when GitHub can't be reached, it installs the copy it kept. A
 custom IPA from Files needs no download at all, and the install line itself
 falls back to jsDelivr. So does JIT's developer disk image, which comes from
@@ -256,7 +318,7 @@ SHA-256 and version into `install.sh`. The version is `VERSION` in
 Pushing main publishes it: `install.sh` and `bin/siboot.zip` are read from it
 (`BRANCH`), by the install line and by `siboot update`. raw.githubusercontent.com
 caches each file for about 5 minutes and jsDelivr for 12 hours, so after a
-push, purge both on jsDelivr
+push, purge them on jsDelivr
 (`https://purge.jsdelivr.net/gh/FrizzleM/siboot@main/ashell/install.sh` and
 `…/ashell/bin/siboot.zip`). A copy that doesn't match install.sh's SHA-256 is
 passed over for the next host.
@@ -279,11 +341,13 @@ mkdir -p tests/peers/oracle/main-src
 for f in srp.rs siphash.rs pairing/opack.rs; do cp ../rootshell/src/$f tests/peers/oracle/main-src/; done
 (cd tests/peers/oracle && cargo build --release)    # ORACLE=tests/peers/oracle/target/release/oracle
 (cd tests/peers/smolpeer && cargo build --release)  # SMOLPEER=…/smolpeer: the TCP stack against smoltcp
+(cd tests/peers/wgpeer && cargo build --release)    # WGPEER=…/wgpeer: the WireGuard server against boringtun
 (cd ../rootshell && cargo build)                    # SIBOOT_RUST=../rootshell/target/debug/siboot: signatures
 ```
 
 `SIBOOT_HOME` moves Documents/.siboot, and `SIBOOT_DEVICE=host:port` points
-siboot at a stand-in iPhone (it passes the Wi-Fi and LocalDevVPN check).
+siboot at a stand-in iPhone (it passes the Wi-Fi and Loopback check, and
+siboot starts no WireGuard server).
 siboot runs from its source too, its page at the address it prints:
 
 ```sh
@@ -292,6 +356,27 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.3.0** (December 2026), LocalDevVPN taken down from the App Store and
+  sing-box MT going too: [Loopback](#loopback-wireguard) through WireGuard with siboot as
+  its server; the check is a TCP connection back to siboot, and **Turn on
+  Loopback** shows how wherever Loopback is off. The WireGuard server against boringtun
+  (Cloudflare's WireGuard, what em_proxy runs on) playing the WireGuard app
+  with SideStore.conf's keys: packets back swapped, 3,000 of 1,420 bytes
+  whole, IPv6 dropped, the tunnel back at once after siboot or the app
+  started again, or after the socket was taken; the port another app holds;
+  Mobile Data Mode not offered through WireGuard. On a Mac with Python 3.15
+  and `cryptography` 3.4.8: 164 tests pass, 5 skipped. Not yet run on an
+  iPhone with WireGuard.
+- **2.2.0** (December 2026), SideInstaller's Mobile Data Mode (beta): on
+  mobile data without Wi-Fi, what you start offers it, has Airplane Mode turned
+  on for the tunnel and off for the internet, and keeps the tunnel
+  ([how](#mobile-data-mode-beta)); a refused dial on mobile data no longer
+  searches the other ports; pairing says it needs Wi-Fi. Tested with a stand-in
+  network (ifconfig's text for Wi-Fi, mobile data and Airplane Mode) and
+  iPhone: whole installs and tasks through the popups, declining, the kept
+  tunnel, the page's own loads, `siboot refresh` without the page, and the
+  page clicked through in a browser. On a Mac with Python 3.15 and
+  `cryptography` 3.4.8: 145 tests pass, 5 skipped. Not yet run on an iPhone.
 - **2.1.1** (December 2026), SideInstaller 2.4.2's fixes for what siboot
   shares: SideStore's certificate from SideStore builds on AltSign, which
   write it with the empty password ("Wrong password" before; SideInstaller
@@ -334,7 +419,7 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
   team out of App IDs); every hand-over written into a stand-in container;
   downloads checked and kept; sources; the page's server (its key, Host and
   Origin checks, uploads, actions); installs through all eight steps
-  (SideStore, the IPA got before LocalDevVPN where GitHub is blocked and a
+  (SideStore, the IPA got before Loopback where GitHub is blocked and a
   download there that broke off, a custom IPA and its App ID question, Cancel
   while a popup waits); My apps' refresh,
   SideStore's certificate, the pairing written into apps; and the install line

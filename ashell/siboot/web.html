@@ -280,6 +280,12 @@ ol.guide li::before { content: counter(g); flex: none; width: 24px; height: 24px
                       background: var(--control); border: 1px solid var(--hairline); display: grid; place-items: center;
                       font-size: 13px; font-weight: 600; color: var(--accent); }
 ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.popup .lead { font-size: 15px; overflow-wrap: anywhere; }
+.popup .tip { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+.popup .tip .icon { margin-top: 1px; }
+.popup .wait { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--secondary); }
+.popup .wait.warning { color: var(--warning); }
+.popup h2 .badge { vertical-align: 3px; }
 .bigcode { font: 600 40px/1 var(--mono); letter-spacing: 6px; text-align: center; padding: 16px 0;
            border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); }
 .otp-wrap { position: relative; display: block; }
@@ -438,6 +444,11 @@ const ICONS = {
   list: 'M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01',
   sliders: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4M4 12h3M11 12h9M9 10v4',
   heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
+  airplane: 'M12 3c.8 0 1.4.7 1.4 1.6v4.6l7.1 4.2v1.9l-7.1-2.1v4.1l2 1.5v1.6L12 19.5l-3.4.9v-1.6l2-1.5v-4.1l-7.1 2.1v-1.9' +
+            'l7.1-4.2V4.6C10.6 3.7 11.2 3 12 3z',
+  antenna: 'M12 10.4V21M12 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zM9 6a4.2 4.2 0 0 0 0 6M15 6a4.2 4.2 0 0 1 0 6' +
+           'M6.2 3.5a7.8 7.8 0 0 0 0 11M17.8 3.5a7.8 7.8 0 0 1 0 11',
+  wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
 };
 
 /** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
@@ -772,7 +783,11 @@ function choose(build, channel) {
 
 function ping() { if (!document.hidden) fetch('api/use', {method: 'POST'}).catch(() => {}); }
 setInterval(ping, 45000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); pollSoon(); repaint(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  ping(); pollSoon(); repaint();
+  if (ui.local && ui.local.closeWhenOn) act('check', null, true);
+});
 // Hidden: another app came in front (siboot knows then that the app it opened did).
 const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
@@ -949,6 +964,10 @@ function track(old, next) {
   else if (old.run.running && (next.run.done || (next.run.error && !cancelled(next.run.error)))) ui.runPopup = true;
   const t = old.task, n = next.task;
   if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
+  if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
+    ui.local = null;
+    toast('Loopback is on' + (next.device.via ? ' · ' + next.device.via : '') + '.');
+  }
 }
 
 function toolShown(tool) {
@@ -1087,7 +1106,8 @@ const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'j
 function autoload(r) {
   if (ui.loaded[r] || busy()) return;
   const d = S.device, a = S.account;
-  const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, null, true); } };
+  // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
+  const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
   if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && d.paired);
   if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && d.paired);
   if (r === 'tools/pairing') load('targets', S.targets == null && d.paired);
@@ -1124,8 +1144,9 @@ function drawTabbar() {
 function installHeader() {
   const d = S.device;
   let dot;
-  if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : 'Tunnel connected', 'positive');
-  else if (d.vpn === false) dot = dotLine('Tunnel off', 'negative');
+  if (d.vpn === true && d.mobile) dot = dotLine('On mobile data', 'warning');
+  else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : 'Loopback on', 'positive');
+  else if (d.vpn === false) dot = dotLine('Loopback off', 'negative');
   else dot = dotLine(d.paired ? 'Paired with ' + (d.name || 'this iPhone') : 'Not paired yet', 'muted');
   return brand('SibootLogo', 'siboot', dot);
 }
@@ -1210,9 +1231,10 @@ function upload(file) {
 function requirement() {
   if (S.run.running || S.device.vpn !== false) return null;
   return card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
-    h('div', {class: 'strong'}, 'Connect LocalDevVPN'),
-    meta('Open LocalDevVPN and tap Connect.'),
-    h('button', {class: 'linkish', type: 'button', onclick: () => act('check', null, true)}, icon('refresh'), 'Check again'))));
+    h('div', {class: 'strong'}, 'Turn on Loopback'),
+    !S.triple && meta('siboot reaches this iPhone through Loopback, a VPN in WireGuard.'),
+    h('div', {class: 'btns'}, secondary('Set up Loopback', loopbackLocal, {small: true, icon: 'link'}),
+      secondary('Check again', () => act('check', null, true), {small: true, icon: 'refresh'})))));
 }
 
 function surface() {
@@ -1651,8 +1673,9 @@ function drawSheet() {
     el.getBoundingClientRect();
     el.classList.add('show');
   }
+  const wg = S.loopback.wireguard;
   const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
-                             taskFor('settings'), taskFor('about'), S.version, busy()]);
+                             taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error]);
   if (el._body._sig !== sig) {
     const at = el._body._sig === undefined ? null : measure(el._body);
     patch(el._body, sig, settingsBody);
@@ -1690,14 +1713,17 @@ function settingsBody() {
     card(sectionTitle('phone', 'iPhone'),
       h('div', {class: 'rows'},
         kv('Paired', d.paired ? d.name || 'Yes' : 'No'),
-        kv('LocalDevVPN', d.vpn == null ? 'Not checked' : d.vpn ? 'Connected' : 'Off'),
+        kv('Loopback', d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? 'On · ' + d.via : 'On') : 'Off'),
+        S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', 'Another app answers it'),
+        (d.mobile || S.mobile.on) && kv('Mobile Data Mode', S.mobile.on ? 'On (beta)' : 'Offered when you start something'),
         kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'On' : 'Off')),
       taskBox('settings'),
       h('div', {class: 'btns'},
         d.devmode !== true && secondary('Show Developer Mode in Settings', () => act('devmode_show'), {disabled: busy() || !d.paired}),
         d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
           message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
-        secondary('Check LocalDevVPN', () => act('check'), {disabled: busy()}),
+        secondary('Check Loopback', () => act('check'), {disabled: busy()}),
+        secondary('Set up Loopback', loopbackLocal),
         d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
           message: 'siboot pairs again next time.', onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
     card(sectionTitle('file', 'Downloads'),
@@ -1802,12 +1828,18 @@ function drawOverlay() {
     sig = JSON.stringify([S.pairing, S.run.running, S.run.status, S.task && S.task.status]);
     shape = 'pairing';
     build = pairingPopup;
+  } else if (S.mobile.connecting && busy()) {
+    sig = shape = 'mobile-connecting';
+    build = connectingPopup;
   } else if (ui.local) {
     sig = shape = 'local' + ui.local.id;
     build = () => localBuild(ui.local);
   } else if (ui.runPopup && !S.run.running && (S.run.done || S.run.error)) {
     sig = shape = 'run' + JSON.stringify([S.run.done, S.run.error, S.run.guide]);
     build = runPopup;
+  } else if (S.mobile.note && !busy()) {
+    sig = shape = 'mobile-note';
+    build = notePopup;
   } else {
     sig = shape = 'none';
     build = () => null;
@@ -1873,6 +1905,11 @@ function questionPopup(q) {
                   actions: [q.options.map(o => secondary(o, () => answer(q.id, o), {danger: o.startsWith('Revoke ')})),
                             secondary('Cancel', cancel)]});
   }
+  if (q.kind === 'mobile') return mobilePopup(q);
+  if (q.kind === 'loopback') {
+    return popup({icon: 'link', title: q.title, body: loopbackBody(q.waiting || 'Waiting for Loopback…'),
+                  actions: secondary('Cancel', cancel)});
+  }
   if (q.kind === 'pairing' || q.kind === 'guide') {
     // Pairing goes on behind Settings: its Picture in Picture starts in this tap (only a tap may start one).
     const go = () => { if (q.kind === 'pairing') startPip('pair'); answer(q.id, true); };
@@ -1907,7 +1944,80 @@ function pairingPopup() {
     actions: [show, secondary('Cancel', () => { stopPip(); act(S.run.running ? 'cancel' : 'cancel_task'); })]});
 }
 
+// --------------------------------------------------- Mobile Data Mode (beta)
+// SideInstaller's popups: the offer, Airplane Mode on for a new tunnel, off
+// for the internet. siboot closes the last two by itself once Control Center
+// did what they say.
+
+const beta = () => h('span', {class: 'badge'}, 'Beta');
+
+function mobilePopup(q) {
+  const cancel = () => answer(q.id, null);
+  const para = (text, cls) => text && h('p', {class: cls || 'msg'}, text);
+  if (q.stage === 'offer') {
+    return popup({icon: 'antenna', title: [q.title, ' ', beta()],
+      body: S.triple ? [] : [para(q.message, 'lead'), q.notes.map(n => para(n)),
+             h('div', {class: 'tip'}, icon('wifi', 'positive'), h('span', null, q.tip))],
+      actions: [primary(q.button, () => answer(q.id, true), {icon: 'airplane'}),
+                secondary('Use Wi-Fi Instead', () => answer(q.id, false), {icon: 'wifi'})]});
+  }
+  const wait = q.waiting && h('div', {class: 'wait' + (q.waiting.startsWith('Airplane Mode is on') ? ' warning' : '')},
+                              spinner(), h('span', null, q.waiting));
+  return popup({icon: q.stage === 'airplane_on' ? 'airplane' : 'antenna', tone: 'warning', title: q.title,
+    body: S.triple ? [wait] : [para(q.message, 'lead'), q.notes.map(n => para(n)), steps(q.steps), wait],
+    actions: secondary('Cancel', cancel)});
+}
+
+// siboot reaches this iPhone through a VPN that hands its connections to
+// 10.7.0.1 back to it (session.py). LocalDevVPN did that, and it's gone from
+// the App Store: WireGuard does it now, with siboot answering it itself
+// (loopback.py).
+
+/** The Turn on Loopback popup's body; `waiting`: what siboot waits for, when it's siboot's question. */
+function loopbackBody(waiting) {
+  const L = S.loopback;
+  const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
+  return [
+    !S.triple && h('p', {class: 'msg'}, 'siboot reaches this iPhone through a VPN that hands its connections back to it. ' +
+                           'LocalDevVPN did that, and it’s gone from the App Store: use WireGuard.'),
+    !S.triple && steps(['Get WireGuard from the App Store.',
+           'Tap Save ' + L.conf + '. In WireGuard, tap +, then Create from file or archive, and pick it in On My iPhone › ' +
+           APP() + ' › siboot.',
+           'Turn on Loopback in WireGuard, then come back here.']),
+    h('div', {class: 'btns'}, secondary('App Store', () => openLink(L.wireguard_store), {icon: 'out', small: true}),
+      secondary('Save ' + L.conf, save, {icon: 'file', small: true})),
+    !S.triple && notes(['WireGuard works only while siboot runs, and stops in Airplane Mode, so Mobile Data Mode can’t use it.',
+           'Still have LocalDevVPN? Connecting it works too.']),
+    waiting && h('div', {class: 'wait' + (waiting.startsWith('Waiting') ? '' : ' warning')}, spinner(), h('span', null, waiting)),
+  ];
+}
+
+/** Turn on Loopback from a tap (the Install tab, Settings). Opened while Loopback is off, it closes by itself once it's on. */
+function loopbackLocal() {
+  const check = async () => {
+    const j = await act('check', {now: true});
+    if (j.ok && !j.on) toast(j.message, true);
+  };
+  localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
+    build: () => popup({icon: 'link', title: 'Turn on Loopback', body: loopbackBody(null),
+      actions: [primary('Check again', check, {icon: 'refresh'}), secondary('Close', closeLocal)]})});
+}
+
+function connectingPopup() {
+  return popup({icon: 'airplane', title: 'Connecting in Airplane Mode',
+    body: h('div', {class: 'wait'}, spinner(), !S.triple && h('span', null, 'Keep Airplane Mode on until siboot asks you to turn it off.')),
+    actions: secondary('Cancel', () => act(S.run.running ? 'cancel' : 'cancel_task'))});
+}
+
+function notePopup() {
+  return popup({icon: 'check', tone: 'positive', title: 'You can turn off Airplane Mode',
+    body: !S.triple && h('p', {class: 'msg'}, 'siboot is done with Airplane Mode for now, and keeps its connection for what you do next. ' +
+                                 'Turn Airplane Mode off whenever you like.'),
+    actions: secondary('OK', () => { S.mobile.note = false; render(); act('mobile_note'); })});
+}
+
 function localBuild(l) {
+  if (l.build) return l.build();
   let field = null;
   if (l.input) field = h('input', Object.assign({class: 'field input', 'data-key': 'local'}, l.input));
   const ok = async () => {
@@ -1946,7 +2056,8 @@ function runPopup() {
 }
 
 function runGuideAction(what) {
-  if (what.startsWith('https://')) openLink(what);
+  if (what === 'loopback') loopbackLocal();
+  else if (what.startsWith('https://')) openLink(what);
   else if (what.startsWith('#')) { ui.runPopup = false; go(what.slice(1)); }
   else act(what);
 }
@@ -1959,6 +2070,8 @@ poll();
 ping();
 act('check', null, true);
 setInterval(() => { if (S && !document.hidden && ui.route === 'install' && !busy()) act('check', null, true); }, 30000);
+// While Turn on Loopback is open, it's checked often: it closes once Loopback answers.
+setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', null, true); }, 3000);
 })();
 </script>
 </body>

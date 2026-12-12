@@ -7,7 +7,7 @@
 **SideInstaller from a terminal. Sideload straight from your iPhone. No PC, no certificate.**
 
 [![Install](https://img.shields.io/badge/Install-siboot-2ea44f?style=for-the-badge)](#how-to-use-it)
-[![Version](https://img.shields.io/badge/version-2.1.1-2669ed?style=for-the-badge)](ashell#whats-been-tested)
+[![Version](https://img.shields.io/badge/version-2.3.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
 [![Platform](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#requirements)
 [![Runs in](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
@@ -61,14 +61,20 @@ this repository.
 - An iPhone or iPad on **iOS 27 or later**
 - Wi-Fi
 - [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), and
-  [LocalDevVPN](https://apps.apple.com/app/id6755608044), both free on the App Store
+  [WireGuard](https://apps.apple.com/app/id1441195209), all free on the App Store. LocalDevVPN was taken down
+  from the App Store; where it's still installed, it works too (and so does
+  [Mobile Data Mode, beta](ashell#mobile-data-mode-beta), which WireGuard can't do)
 - Your Apple Account (a free one works; it's never stored)
 
 ## How to use it
 
 1. **Turn on Developer Mode.** Settings › Privacy & Security › Developer Mode, then restart. Not
    there yet? It appears once siboot is waiting to pair, so turn it on then.
-2. **Connect LocalDevVPN.** On Wi-Fi, open it and tap **Connect**.
+2. **Turn on Loopback in WireGuard.** On Wi-Fi. siboot shows how when it's off: **Save Loopback.conf**
+   puts the tunnel in Files, and WireGuard imports it (+, Create from file or archive). Or get
+   Loopback.conf from [sideinstaller.net/loopback](https://sideinstaller.net/loopback). siboot answers
+   WireGuard itself, so the tunnel carries only while siboot runs.
+   [How it works](ashell#loopback-wireguard).
 3. **Run siboot.** Paste this into a-Shell (or a-Shell mini) and press Return:
 
    ```sh
@@ -97,7 +103,7 @@ The full walkthrough, every tab, and how it works inside a-Shell are in
 
 The install line falls back to jsDelivr when `raw.githubusercontent.com` doesn't answer. iOS runs one
 VPN at a time, so siboot downloads the app first, over whatever VPN you have on, and only then asks
-you to connect LocalDevVPN. It keeps each download, so later installs work even when GitHub can't be
+you to turn on Loopback. It keeps each download, so later installs work even when GitHub can't be
 reached. [Details](ashell#where-github-is-blocked).
 
 ## What it installs

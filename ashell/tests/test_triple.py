@@ -114,9 +114,11 @@ class Cellular(unittest.TestCase):
 
     def test_cellular_route_uses_the_actual_vpn(self):
         with patch.object(session, "override_endpoint", return_value=None), \
-                patch.object(session.netinfo, "wifi_joined", return_value=False), \
-                patch.object(session, "udp_echo", return_value=True):
-            self.assertIsNone(session.route())
+                patch.object(session.netinfo, "links", return_value=SimpleNamespace(mobile_only=True, summary=lambda: "cellular")), \
+                patch.object(session, "vpn_up", return_value=True), \
+                patch.object(session, "loopback_kind", side_effect=[session.LOCALDEVVPN, session.WIREGUARD]):
+            self.assertEqual(session.route(), session.MOBILE_DATA)
+            self.assertEqual(session.route(), session.MOBILE_DATA_WIREGUARD)
 
     def test_silent_saved_port_does_not_block_rediscovery(self):
         with patch.object(session, "override_endpoint", return_value=None), \

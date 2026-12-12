@@ -169,7 +169,7 @@ class InstallLine(unittest.TestCase):
         out = r.stdout.decode()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("siboot runs in a-Shell or a-Shell mini", out)
-        self.assertIn("curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh", out)
+        self.assertIn("curl -fsSL https://raw.githubusercontent.com/fwx997/siboot/codex/triple-ashell-20261204/ashell/install.sh | sh", out)
         self.assertEqual(os.listdir(os.path.join(home, "Documents")), [], "nothing is written")
 
     def test_only_what_a_shell_runs(self):

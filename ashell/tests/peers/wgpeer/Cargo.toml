@@ -1,0 +1,9 @@
+[package]
+name = "wgpeer"
+version = "0.1.0"
+edition = "2021"
+description = "The WireGuard app's side, for siboot's tests: boringtun (what SideStore's em_proxy runs on) as the client of siboot's WireGuard server"
+
+[dependencies]
+boringtun = { version = "0.7", default-features = false }
+base64 = "0.22"

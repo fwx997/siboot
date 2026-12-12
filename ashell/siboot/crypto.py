@@ -136,8 +136,20 @@ def x25519_pair():
     return k, k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
+def x25519_private(raw):
+    """(private key object, its 32-byte public key) for a 32-byte private key."""
+    k = x25519.X25519PrivateKey.from_private_bytes(raw)
+    return k, k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
 def x25519_shared(private, peer_public):
     return private.exchange(x25519.X25519PublicKey.from_public_bytes(peer_public))
+
+
+def chacha(key):
+    """A ChaCha20-Poly1305 key kept for many packets: `.encrypt(nonce, data,
+    aad)` and `.decrypt(nonce, sealed, aad)` (raises on a bad tag)."""
+    return ChaCha20Poly1305(key)
 
 
 def rsa_generate(bits=2048):

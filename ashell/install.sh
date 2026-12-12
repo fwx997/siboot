@@ -1,6 +1,6 @@
 #!/bin/sh
 # siboot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/fwx997/siboot/codex/triple-ashell-20261204/ashell/install.sh | sh
 # It installs siboot and opens it. BRANCH below is where it downloads from.
 #
 # Puts siboot (ashell/bin/siboot.zip, checked against SHA256 below) in
@@ -21,11 +21,11 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=f5a5984874fd997757a4600e6a0b790aa5e7f546a111f24009d14308eb20fcaa
-VERSION=2.1.1-triple.2
-BRANCH=main
+SHA256=1af4aefbc222797169875b66675905a215cad9214165eb1079c7c8c622d19792
+VERSION=2.3.0-triple.3
+BRANCH=codex/triple-ashell-20261204
 FILE=ashell/bin/siboot.zip
-BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/FrizzleM/siboot/$BRANCH https://cdn.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://fastly.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://gcore.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH}"
+BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/fwx997/siboot/$BRANCH https://cdn.jsdelivr.net/gh/fwx997/siboot@$BRANCH https://fastly.jsdelivr.net/gh/fwx997/siboot@$BRANCH https://gcore.jsdelivr.net/gh/fwx997/siboot@$BRANCH}"
 
 DOCS="$HOME/Documents"
 WORK="$DOCS/.siboot/install"
@@ -34,7 +34,7 @@ installed=0
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
   echo "siboot runs in a-Shell or a-Shell mini, free on the"
   echo "App Store. Open one of them and paste this line there:"
-  echo "  curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh"
+  echo "  curl -fsSL https://raw.githubusercontent.com/fwx997/siboot/codex/triple-ashell-20261204/ashell/install.sh | sh"
   ok=0
 fi
 if [ "$ok" = 1 ]; then

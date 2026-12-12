@@ -25,6 +25,7 @@ jobs:
           cp rootshell/src/pairing/opack.rs ashell/tests/peers/oracle/main-src/
           cargo build --release --manifest-path ashell/tests/peers/oracle/Cargo.toml
           cargo build --release --manifest-path ashell/tests/peers/smolpeer/Cargo.toml
+          cargo build --release --manifest-path ashell/tests/peers/wgpeer/Cargo.toml
           cargo build --manifest-path rootshell/Cargo.toml
       - name: Run signing, device, pairing and recovery regressions
         env:
@@ -32,6 +33,7 @@ jobs:
         run: |
           export ORACLE="$PWD/ashell/tests/peers/oracle/target/release/oracle"
           export SMOLPEER="$PWD/ashell/tests/peers/smolpeer/target/release/smolpeer"
+          export WGPEER="$PWD/ashell/tests/peers/wgpeer/target/release/wgpeer"
           export SIBOOT_RUST="$PWD/rootshell/target/debug/siboot"
           for test in ashell/tests/test_*.py; do python -I "$test" || exit; done
       - name: Build the compatibility engine

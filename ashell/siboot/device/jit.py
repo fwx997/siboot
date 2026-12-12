@@ -1,5 +1,5 @@
 """JIT for apps signed with get-task-allow (every app siboot installs),
-the way StikDebug does it over the same pairing and LocalDevVPN:
+the way StikDebug does it over the same pairing and loopback:
 
 1. The Developer Disk Image: on iOS 26.4+ a cryptex, installed through
    cryptexd (`com.apple.security.cryptexd.remote`) with a Cryptex1 ticket
